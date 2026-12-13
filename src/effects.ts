@@ -1,0 +1,307 @@
+import * as T from 'three'
+import type { Runner } from './runner'
+import { rng } from './route'
+
+const cyan = new T.Color(0.031, 1.12, 3.4)
+const amber = new T.Color(4.1, 0.95, 0.074)
+const rand = rng(2351)
+const dummy = new T.Vector3()
+
+function cable() {
+  const m = new T.Mesh(
+    new T.PlaneGeometry(1, 1),
+    new T.ShaderMaterial({
+      uniforms: {
+        from: { value: new T.Vector3() },
+        to: { value: new T.Vector3() },
+        size: { value: new T.Vector2() },
+        time: { value: 0 },
+      },
+      transparent: true,
+      side: T.DoubleSide,
+      depthWrite: false,
+      vertexShader: `
+      uniform vec3 from,to;
+      uniform vec2 size;
+      varying vec2 st;
+      void main(){
+        vec4 a=projectionMatrix*viewMatrix*vec4(from,1.);
+        vec4 b=projectionMatrix*viewMatrix*vec4(to,1.);
+        vec4 p=mix(a,b,uv.y);
+        vec2 axis=normalize((b.xy/b.w-a.xy/a.w)*size);
+        p.xy+=vec2(-axis.y,axis.x)*(uv.x-.5)*vec2(2.)*mix(5.7,1.8,uv.y)*p.w/size;
+        st=uv;
+        gl_Position=p;
+      }`,
+      fragmentShader: `
+      varying vec2 st;
+      uniform float time;
+      void main(){
+        float a=st.x-.5;
+        vec3 c=vec3(.007,.014,.036)+vec3(.125,.12,.13)*smoothstep(.1,.2,a);
+        float shine=1.-smoothstep(.015,.108,abs(a-.138));
+        c+=vec3(1.2,.56,.16)*shine;
+        float streak=fract(sqrt(st.y)*3.-time*1.24);
+        c+=vec3(1.,.53,.13)*smoothstep(.88,1.,streak)*(.35+shine);
+        gl_FragColor=vec4(c,1.-smoothstep(.28,.46,abs(a)));
+      }`,
+    }),
+  )
+  m.frustumCulled = false
+  m.renderOrder = 2
+  return m
+}
+
+function plume() {
+  const m = new T.Mesh(
+    new T.PlaneGeometry(1, 1, 1, 24),
+    new T.ShaderMaterial({
+      uniforms: {
+        origin: { value: new T.Vector3() },
+        dir: { value: new T.Vector3() },
+        time: { value: 0 },
+        side: { value: 0 },
+        power: { value: 0 },
+      },
+      blending: T.AdditiveBlending,
+      transparent: true,
+      side: T.DoubleSide,
+      depthWrite: false,
+      vertexShader: `
+      varying vec2 st;
+      uniform vec3 origin,dir;
+      uniform float time,side,power;
+      void main(){
+        st=uv;
+        vec4 p=viewMatrix*vec4(origin+dir*uv.y,1.);
+        p.x+=side*uv.y*uv.y*.18+(uv.x-.5)*(.39+.22*uv.y)*(.77+power*.3);
+        p.x+=sin(uv.y*21.-time*15.)*.012*uv.y;
+        gl_Position=projectionMatrix*p;
+      }`,
+      fragmentShader: `
+      varying vec2 st;
+      uniform float time,power;
+      void main(){
+        float d=abs(st.x-.5)*2.;
+        float y=st.y;
+        float glow=exp(-d*d*5.)*pow(1.-y,1.3);
+        float flame=exp(-d*d*28./(1.04-y))*(1.-y)*(.94+.16*sin(y*46.-time*35.));
+        vec3 c=vec3(.012,.34,2.5)*glow+vec3(.24,2.4,5.)*flame;
+        c+=vec3(2.,3.,3.)*flame*flame;
+        gl_FragColor=vec4(c,.65+.46*power);
+      }`,
+    }),
+  )
+  m.frustumCulled = false
+  m.renderOrder = 3
+  return m
+}
+
+const pool = 670
+class Sparks {
+  private geo = new T.BufferGeometry()
+  private pos = new Float32Array(pool * 3)
+  private colors = new Float32Array(pool * 3)
+  private vel = new Float32Array(pool * 3)
+  private age = new Float32Array(pool)
+  private width = new Float32Array(pool)
+  private scale = new Float32Array(pool)
+  private n = 0
+  mesh: T.Points
+  constructor() {
+    this.geo.setAttribute('position', new T.BufferAttribute(this.pos, 3))
+    this.geo.setAttribute('glow', new T.BufferAttribute(this.colors, 3))
+    this.geo.setAttribute('diameter', new T.BufferAttribute(this.scale, 1))
+    this.mesh = new T.Points(
+      this.geo,
+      new T.ShaderMaterial({
+        blending: T.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+        vertexShader: `
+        varying vec3 tint;
+        attribute vec3 glow;
+        attribute float diameter;
+        void main(){
+          tint=glow;
+          vec4 pos=modelViewMatrix*vec4(position,1.);
+          gl_Position=projectionMatrix*pos;
+          gl_PointSize=clamp(diameter*780./(-pos.z),0.,36.);
+          if(diameter<=0.)gl_Position.w=-1.;
+        }`,
+        fragmentShader: `
+        varying vec3 tint;
+        void main(){
+          float v=length(gl_PointCoord-.5)*2.;
+          gl_FragColor=vec4(tint,exp(-v*v*6.));
+        }`,
+      }),
+    )
+    this.mesh.frustumCulled = false
+  }
+  emit(p: T.Vector3, velocity: T.Vector3, color: T.Color, life: number, w: number) {
+    const i = this.n++ % pool
+    p.toArray(this.pos, i * 3)
+    velocity.toArray(this.vel, i * 3)
+    color.toArray(this.colors, i * 3)
+    this.age[i] = life
+    this.width[i] = w
+  }
+  burst(p: T.Vector3, count: number, scale: number, c = amber) {
+    for (let i = 0; i < count; i++) {
+      dummy.randomDirection().multiplyScalar((rand() * 0.95 + 0.05) * scale * 11)
+      this.emit(p, dummy, c, 0.18 + rand() * 0.66, (0.07 + rand() * 0.43) * scale)
+    }
+  }
+  update(dt: number) {
+    for (let i = 0; i < pool; i++) {
+      if (this.age[i] <= 0) continue
+      this.age[i] -= dt
+      this.scale[i] = this.width[i] * Math.min(1, Math.max(0, this.age[i] * 5))
+      for (let j = 0; j < 3; j++) this.pos[i * 3 + j] += this.vel[i * 3 + j] * dt
+    }
+    for (const a of Object.values(this.geo.attributes)) a.needsUpdate = true
+  }
+}
+
+function slash() {
+  const geo = new T.PlaneGeometry(1, 1, 76, 1)
+  const pos = geo.attributes.position
+  for (let i = 0; i < pos.count; i++) {
+    const u = geo.attributes.uv.getX(i),
+      v = geo.attributes.uv.getY(i)
+    const r = 1.96 + 0.23 * v * Math.sin(u * Math.PI),
+      a = (u - 0.5) * 3.94
+    pos.setXYZ(i, r * Math.sin(a), r * Math.cos(a), 0)
+  }
+  const mesh = new T.Mesh(
+    geo,
+    new T.MeshBasicMaterial({
+      side: T.DoubleSide,
+      color: new T.Color(4, 2.2, 0.43),
+      blending: T.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+    }),
+  )
+  return mesh
+}
+export class Effects {
+  private cables = [cable(), cable()]
+  private flames = [plume(), plume()]
+  private arcs = [slash(), slash()]
+  private sparks = new Sparks()
+  private motes: T.LineSegments
+  private slashLife = 0
+  private offset = new T.Vector3()
+  private d = new T.Vector3()
+  private v = new T.Vector3()
+  constructor(scene: T.Scene) {
+    const g = new T.BufferGeometry(),
+      pos = [],
+      rgb = []
+    for (let i = 0; i < 270; i++) {
+      const a = rand() * Math.PI * 2,
+        r = 1.5 + rand() * 14,
+        x = r * Math.cos(a),
+        y = r * Math.sin(a),
+        z = -rand() * 34
+      const length = rand() ** 3 * 0.8 + 0.055,
+        color = rand() < 0.6 ? [1.8, 0.65, 0.12] : [0.48, 0.64, 0.82]
+      pos.push(x, y, z, x, y, z + length)
+      rgb.push(0, 0, 0, ...color)
+    }
+    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+    g.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
+    this.motes = new T.LineSegments(
+      g,
+      new T.LineBasicMaterial({
+        vertexColors: true,
+        blending: T.AdditiveBlending,
+        transparent: true,
+        opacity: 0.74,
+        depthWrite: false,
+      }),
+    )
+    this.motes.frustumCulled = false
+    scene.add(...this.cables, ...this.flames, ...this.arcs, this.sparks.mesh, this.motes)
+  }
+  cut() {
+    this.slashLife = 0.31
+  }
+  impact(point: T.Vector3, core = false) {
+    this.sparks.burst(point, 115, core ? 5 : 2.1, core ? new T.Color(4, 0.16, 1.3) : amber)
+  }
+  hook(point: T.Vector3) {
+    this.sparks.burst(point, 62, 3.4)
+  }
+  update(
+    t: number,
+    dt: number,
+    runner: Runner,
+    camera: T.PerspectiveCamera,
+    anchors: (T.Vector3 | null)[],
+    power: number,
+    demo: number,
+    velocity: T.Vector3,
+  ) {
+    this.slashLife = Math.max(0, this.slashLife - dt)
+    this.motes.position.copy(camera.position)
+    this.motes.quaternion.copy(camera.quaternion)
+    const pos = this.motes.geometry.attributes.position
+    for (let j = 0; j < pos.count; j += 2) {
+      const dz = dt * (demo > 0 ? 5.7 : velocity.length() * 0.51)
+      const offset = pos.getZ(j) > -0.17 ? -34 : dz
+      pos.setZ(j, pos.getZ(j) + offset)
+      pos.setZ(j + 1, pos.getZ(j + 1) + offset)
+    }
+    pos.needsUpdate = true
+    for (let i = 0; i < 2; i++) {
+      const s = i * 2 - 1,
+        anchor = anchors[i],
+        rope = this.cables[i],
+        jet = this.flames[i],
+        arc = this.arcs[i]
+      const start = runner.exhaust[i]
+      rope.visible = !!anchor
+      if (anchor) {
+        const u = rope.material.uniforms
+        u.time.value = t
+        u.size.value.set(innerWidth, innerHeight)
+        u.from.value.copy(runner.hands[i])
+        u.to.value.copy(anchor)
+        if (demo < 0.1) this.sparks.burst(anchor, 1, 1.8)
+      }
+      const params = jet.material.uniforms
+      params.time.value = t
+      params.side.value = s
+      params.origin.value.copy(start)
+      params.power.value = power
+      const length = 0.74 + 0.88 * power + demo * 0.45
+      this.d
+        .set(-0.21 * demo + (0.19 + 0.24 * demo) * s, -0.82, 0.62)
+        .multiplyScalar(length)
+        .applyQuaternion(camera.quaternion)
+      params.dir.value.copy(this.d)
+      for (let j = 0; j < Math.ceil(dt * 93); j++) {
+        this.offset.copy(start).addScaledVector(this.d, rand() * 0.51)
+        this.v
+          .randomDirection()
+          .multiplyScalar(0.42 + rand() * 0.54)
+          .addScaledVector(this.d, 2.7)
+        if (demo < 0.4) this.v.addScaledVector(velocity, 0.6)
+        this.sparks.emit(this.offset, this.v, cyan, 0.2 + rand() * 0.32, 0.027 + rand() * 0.051)
+      }
+      arc.visible = this.slashLife > 0
+      if (arc.visible) {
+        arc.position.copy(runner.root.position)
+        arc.quaternion.copy(runner.root.quaternion)
+        arc.rotateZ(s * (0.73 + this.slashLife * 4))
+        arc.rotateX(0.77)
+        arc.scale.setScalar(1.74 - this.slashLife * 3)
+        arc.material.opacity = this.slashLife * 3.4
+      }
+    }
+    this.sparks.update(dt)
+  }
+}

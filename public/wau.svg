@@ -1,0 +1,7 @@
+<svg viewBox="0 0 180 76" xmlns="http://www.w3.org/2000/svg" fill="#ffca25">
+  <path d="M90 0 110 26 90 53 70 26ZM90 10 78 26 90 42 102 26Z" fill-rule="evenodd"/>
+  <path d="M90 17 96 26 90 35 84 26Z"/>
+  <path id="l" d="M0 8 66 17 73 10 65 25 17 16ZM18 21 65 30 70 37 33 29ZM36 35 74 41 82 52 55 46ZM55 53 84 57 88 63 73 63 63 72 66 62Z"/>
+  <use href="#l" transform="translate(180) scale(-1 1)"/>
+  <path d="M90 56 95 64 90 76 85 64Z"/>
+</svg>

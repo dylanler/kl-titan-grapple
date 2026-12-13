@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#10152b" />
+    <link rel="preload" href="/senja.webp" as="image" crossorigin="anonymous" />
+    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
+    <title>ANGIN KL — Sky-Grapple</title>
+  </head>
+  <body data-mode="menu">
+    <svg class="defs" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="sound" viewBox="0 0 24 24">
+        <path d="M3 9h4l5-4v14l-5-4H3ZM16 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
+      </symbol>
+      <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m0-6-6 6" /></symbol>
+      <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5" /></symbol>
+      <symbol id="shrink" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5" /></symbol>
+      <symbol id="pause" viewBox="0 0 24 24">
+        <path stroke-width="4" stroke-linecap="butt" d="M8 5v14M16 5v14" />
+      </symbol>
+      <symbol id="gamepad" viewBox="0 0 24 24">
+        <path
+          d="M9 5h6c3 0 5 1 6 6l1 5c1 5-3 5-5 2l-1.6-2H8.6L7 18c-2 3-6 3-5-2l1-5c1-5 3-6 6-6ZM6 10.5h5M8.5 8v5"
+        />
+        <circle cx="15" cy="12" r=".6" />
+        <circle cx="18" cy="9" r=".6" />
+      </symbol>
+      <symbol id="next" viewBox="0 0 32 24">
+        <path stroke="none" fill="currentColor" d="M1 2h7l9 10-9 10H1l9-10zm13 0h7l9 10-9 10h-7l9-10z" />
+      </symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></symbol>
+      <symbol id="cup" viewBox="0 0 24 24">
+        <path
+          d="M6 3h12c0 6 0 12-6 12S6 9 6 3ZM6 5H2c0 5 1 6 5 6m11-6h4c0 5-1 6-5 6M12 15v4M8 21h8M10 19h4"
+        />
+      </symbol>
+      <symbol id="pin" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          fill-rule="evenodd"
+          d="M12 1C4 1 1 10 6 16l6 7 6-7c5-6 2-15-6-15Zm0 5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 1 1 0-7Z"
+        />
+      </symbol>
+    </svg>
+    <div id="intro">
+      <div class="location">
+        <svg><use href="#pin" /></svg>Kuala Lumpur<span></span>Malaysia
+      </div>
+      <main>
+        <div class="identity">
+          <img src="/wau.svg" alt="" width="180" height="76" />
+          <h1 aria-label="Angin KL">
+            <svg class="title" viewBox="0 0 630 156" aria-hidden="true">
+              <defs>
+                <linearGradient id="ice" x1="0" x2="0" y1="0" y2="1">
+                  <stop stop-color="#fff" />
+                  <stop offset=".66" stop-color="#fffdf4" />
+                  <stop offset="1" stop-color="#ebe6dc" />
+                </linearGradient>
+                <linearGradient id="gold" x1="0" x2="0" y1="0" y2="1">
+                  <stop stop-color="#ffed58" />
+                  <stop offset=".6" stop-color="#ffca14" />
+                  <stop offset="1" stop-color="#ff9708" />
+                </linearGradient>
+              </defs>
+              <g transform="translate(38 0) skewX(-12)">
+                <text x="0" y="145" fill="url(#ice)" textLength="398" lengthAdjust="spacingAndGlyphs">
+                  ANGIN
+                </text>
+                <text x="415" y="145" fill="url(#gold)" textLength="171" lengthAdjust="spacingAndGlyphs">
+                  KL
+                </text>
+              </g>
+            </svg>
+          </h1>
+          <div class="subtitle"><i></i>Sky-Grapple<i></i></div>
+        </div>
+        <div class="actions">
+          <button class="primary" id="start">
+            <span>Start Flight</span><svg><use href="#next" /></svg>
+          </button>
+          <button class="secondary" id="help">
+            <svg><use href="#gamepad" /></svg>Controls
+          </button>
+        </div>
+      </main>
+      <div id="record">
+        <svg><use href="#cup" /></svg>Best Score <b id="best">000000</b>
+      </div>
+    </div>
+
+    <div id="hud">
+      <div id="scoring"><span>Score</span><strong id="score">000000</strong><b id="combo"></b></div>
+      <div id="target-info">
+        <span class="ring-icon"></span><b id="rings">0</b><span class="core-icon"></span><b id="cores">0</b>
+      </div>
+      <div id="reticle"><i></i></div>
+      <div id="bearing" hidden><span></span><b></b></div>
+      <div id="notice" role="status"></div>
+      <div id="instruments">
+        <div class="velocity"><strong id="speed">0</strong> KM/H</div>
+        <div id="gas-bar"><span></span><i></i></div>
+        <div class="readings">
+          Gas <b id="gas">100%</b> <span>Alt <b id="altitude">200 M</b></span>
+        </div>
+      </div>
+      <div class="hints">
+        <span><kbd id="key-0">Q</kbd> <kbd id="key-1">E</kbd> Grapple</span><span><kbd>Space</kbd> Boost</span
+        ><span><kbd>F</kbd> Slash</span>
+      </div>
+      <div id="touch">
+        <button data-code="KeyQ">L</button><button data-code="KeyE">R</button>
+        <button data-code="Space">Boost</button><button data-code="KeyF">Slash</button>
+      </div>
+    </div>
+    <div class="tools">
+      <button id="audio" aria-label="Mute audio" title="Mute audio (M)">
+        <svg><use href="#sound" /></svg>
+      </button>
+      <button id="fullscreen" aria-label="Fullscreen" title="Fullscreen">
+        <svg><use href="#expand" /></svg>
+      </button>
+      <button id="break" aria-label="Pause" title="Pause (Esc)">
+        <svg><use href="#pause" /></svg>
+      </button>
+    </div>
+
+    <dialog id="panel">
+      <button id="close-panel" aria-label="Close">
+        <svg><use href="#close" /></svg>
+      </button>
+      <img src="/wau.svg" alt="" />
+      <h2 id="panel-title">Controls</h2>
+      <div id="guide">
+        <p>
+          Chain golden Wau rings and slash storm cores to build your combo. Hold either cable to swing, then
+          release to launch. Score extra points for hits with cables attached.
+        </p>
+        <dl>
+          <div>
+            <dt>Left cable</dt>
+            <dd><kbd>Q</kbd> or <kbd>Left click</kbd></dd>
+          </div>
+          <div>
+            <dt>Right cable</dt>
+            <dd><kbd>E</kbd> or <kbd>Right click</kbd></dd>
+          </div>
+          <div>
+            <dt>Steer</dt>
+            <dd><kbd>A</kbd><kbd>D</kbd></dd>
+          </div>
+          <div>
+            <dt>Dive / Climb</dt>
+            <dd><kbd>W</kbd><kbd>S</kbd></dd>
+          </div>
+          <div>
+            <dt>Gas boost</dt>
+            <dd><kbd>Space</kbd></dd>
+          </div>
+          <div>
+            <dt>Slash</dt>
+            <dd><kbd>F</kbd> or <kbd>Shift</kbd></dd>
+          </div>
+          <div>
+            <dt>Pause</dt>
+            <dd><kbd>Esc</kbd></dd>
+          </div>
+        </dl>
+        <p class="touch-guide">
+          Drag to steer and change altitude. Hold L or R to grapple. Use boost to pick up speed and slash near
+          a target.
+        </p>
+        <button id="got-it" class="primary">Got it</button>
+      </div>
+      <div id="paused">
+        <p id="summary"></p>
+        <button class="primary" id="resume">
+          Resume <svg><use href="#next" /></svg>
+        </button>
+        <button class="secondary" id="restart">Restart flight</button>
+        <button class="secondary" id="controls">Controls</button>
+        <button class="secondary" id="back">Main Menu</button>
+      </div>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

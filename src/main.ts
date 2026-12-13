@@ -1,0 +1,448 @@
+import './style.css'
+import * as T from 'three'
+import { View, panorama } from './renderer'
+import { buildCity } from './city'
+import { Runner } from './runner'
+import { Effects } from './effects'
+import { createTargets } from './targets'
+import { Flight, type Input } from './flight'
+import { Soundtrack } from './audio'
+
+const view = new View()
+const { camera, scene } = view
+const blocks = buildCity(scene)
+const runner = new Runner(scene)
+const fx = new Effects(scene)
+const targets = createTargets(scene)
+const sound = new Soundtrack()
+const $ = (id: string) => document.getElementById(id)!
+const panel = $('panel') as HTMLDialogElement
+const keys = new Set<string>()
+const held = new Map<number, string>()
+const pending = new Set<string>()
+const input: Input = { cables: [false, false], steer: 0, climb: 0, boost: false, slash: false }
+const stick = new T.Vector2(),
+  drag = new T.Vector2()
+let finger = -1
+let mouse = 0
+let mode: 'menu' | 'flying' | 'paused' = 'menu'
+let time = 1,
+  bank = 0,
+  boost = 0,
+  flash = 0,
+  cameraHeading = 0,
+  cameraPitch = 0
+let demo = 1,
+  noticeTime = 0,
+  accumulator = 0,
+  animating = true
+let best = 0
+try {
+  best = Number(localStorage.getItem('angin-best')) || 0
+  sound.mute(localStorage.getItem('angin-muted') === '1')
+} catch {
+  /* Storage may be disabled in private browsing. */
+}
+const pad = (x: number) => String(x).padStart(6, '0')
+$('best').textContent = pad(best)
+function notify(s: string) {
+  $('notice').textContent = s
+  noticeTime = 1.16
+}
+const game = new Flight(blocks, targets, (event) => {
+  switch (event.type) {
+    case 'hook':
+      fx.hook(event.point)
+      sound.hook()
+      break
+    case 'release':
+      sound.release()
+      break
+    case 'cut':
+      fx.cut()
+      sound.cut()
+      break
+    case 'reset':
+      notify('Back in KLCC')
+      break
+    case 'bump':
+      notify('Impact')
+      flash = 0.35
+      sound.bump()
+      break
+    case 'hit':
+      sound.hit(game.combo)
+      fx.impact(event.point, event.core)
+      fx.cut()
+      flash = 0.23
+      notify(`${event.core ? 'Storm core' : 'Wau ring'}   +${event.points}`)
+      if (game.score > best) {
+        best = game.score
+        $('best').textContent = pad(best)
+        try {
+          localStorage.setItem('angin-best', String(best))
+        } catch {
+          /* Optional */
+        }
+      }
+  }
+})
+
+const bearing = new T.Vector3(),
+  headingInverse = new T.Quaternion(),
+  screen = new T.Vector3()
+function renderBearing() {
+  let nearest = Infinity,
+    found = false
+  headingInverse.copy(camera.quaternion).invert()
+  const widget = $('bearing')
+  for (const t of targets) {
+    if (!t.active) continue
+    const range = t.center.distanceTo(game.position)
+    if (range < nearest) {
+      nearest = range
+      bearing.copy(t.center).sub(camera.position).applyQuaternion(headingInverse)
+    }
+    if (range < 540) {
+      screen.copy(t.center).project(camera)
+      if (screen.z < 1 && Math.abs(screen.x) < 0.94 && Math.abs(screen.y) < 0.93) {
+        found = true
+        break
+      }
+    }
+  }
+  widget.hidden = found || !Number.isFinite(nearest)
+  if (widget.hidden) return
+  const angle = Math.atan2(bearing.x, bearing.y - bearing.z * 0.23)
+  const left = 50 + Math.sin(angle) * 38
+  const top = 49 - Math.cos(angle) * 28
+  widget.style.left = left + '%'
+  widget.style.top = top + '%'
+  widget.querySelector('span')!.style.transform = 'rotate(' + angle + 'rad)'
+  widget.querySelector('b')!.textContent = Math.round(nearest) + ' M'
+}
+function renderHud() {
+  renderBearing()
+  for (let i = 0; i < 2; i++) {
+    $('key-' + i).classList.toggle('active', !!game.anchors[i])
+  }
+  const gas = Math.round(game.gas)
+  $('gas').textContent = gas + '%'
+  const bar = $('gas-bar').firstElementChild as HTMLElement
+  bar.style.transform = 'scaleX(' + game.gas / 100 + ')'
+  bar.style.background = gas < 24 ? '#ff7548' : ''
+  $('score').textContent = pad(game.score)
+  $('speed').textContent = Math.round(game.velocity.length() * 3.6).toString()
+  $('altitude').textContent = Math.round(game.position.y) + ' M'
+  $('combo').textContent = game.combo > 1 ? '×' + game.combo : ''
+  $('rings').textContent = String(game.rings)
+  $('cores').textContent = String(game.cores)
+  $('notice').style.opacity = String(Math.min(1, noticeTime * 3))
+}
+
+function clear() {
+  keys.clear()
+  pending.clear()
+  held.clear()
+  mouse = 0
+  finger = -1
+  stick.set(0, 0)
+  document.querySelectorAll('.pressed').forEach((e) => e.classList.remove('pressed'))
+}
+function readInput() {
+  const heldKeys = Array.from(held.values())
+  const down = (k: string) => keys.has(k) || pending.has(k) || heldKeys.includes(k)
+  input.cables[0] = down('KeyQ') || !!(mouse & 1)
+  input.cables[1] = down('KeyE') || !!(mouse & 2)
+  input.steer =
+    stick.x || Number(down('KeyD') || down('ArrowRight')) - Number(down('KeyA') || down('ArrowLeft'))
+  input.climb = stick.y || Number(down('KeyS') || down('ArrowDown')) - Number(down('KeyW') || down('ArrowUp'))
+  input.slash = down('KeyF') || down('ShiftLeft') || down('ShiftRight')
+  input.boost = down('Space')
+}
+function setMode(next: typeof mode) {
+  mode = next
+  document.body.dataset.mode = mode
+  clear()
+  accumulator = 0
+  sound.setPlaying(mode === 'flying')
+  animating = mode !== 'paused'
+  if (animating) previous = performance.now()
+}
+function start() {
+  panel.close()
+  game.reset()
+  demo = 1
+  boost = bank = flash = noticeTime = cameraHeading = cameraPitch = 0
+  setMode('flying')
+  sound.launch()
+  renderHud()
+}
+function showPanel(guide: boolean) {
+  $('panel-title').textContent = guide ? 'Controls' : 'Flight paused'
+  $('guide').hidden = !guide
+  $('paused').hidden = guide
+  $('summary').textContent =
+    `${pad(game.score)} pts  ·  ${game.rings} ring${game.rings === 1 ? '' : 's'}  ·  ${game.cores} core${game.cores === 1 ? '' : 's'}`
+  if (!panel.open) panel.showModal()
+  $(guide ? 'got-it' : 'resume').focus({ preventScroll: true })
+}
+function pause() {
+  if (mode !== 'flying') return
+  setMode('paused')
+  showPanel(false)
+}
+function resume() {
+  panel.close()
+  setMode('flying')
+  sound.unlock()
+}
+function dismiss() {
+  if (mode === 'paused') {
+    if (!$('guide').hidden) showPanel(false)
+    else resume()
+  } else panel.close()
+}
+function audioIcon() {
+  const on = !sound.muted,
+    btn = $('audio')
+  btn.title = (on ? 'Mute' : 'Unmute') + ' audio (M)'
+  btn.setAttribute('aria-label', btn.title)
+  btn.querySelector('use')!.setAttribute('href', on ? '#sound' : '#mute')
+}
+function toggleAudio() {
+  sound.unlock()
+  sound.mute(!sound.muted)
+  if (!sound.muted) sound.release()
+  try {
+    localStorage.setItem('angin-muted', sound.muted ? '1' : '0')
+  } catch {
+    /* Optional */
+  }
+  audioIcon()
+}
+audioIcon()
+$('start').onclick = start
+$('break').onclick = pause
+$('resume').onclick = resume
+$('restart').onclick = start
+$('back').onclick = () => {
+  panel.close()
+  setMode('menu')
+  game.reset()
+  demo = 1
+  boost = bank = flash = 0
+}
+$('controls').onclick = $('help').onclick = () => showPanel(true)
+$('got-it').onclick = $('close-panel').onclick = dismiss
+panel.addEventListener('cancel', (e) => {
+  e.preventDefault()
+  dismiss()
+})
+panel.addEventListener('click', (e) => {
+  if (e.target !== panel) return
+  const r = panel.getBoundingClientRect()
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dismiss()
+})
+$('audio').onclick = toggleAudio
+if (!document.fullscreenEnabled) $('fullscreen').style.display = 'none'
+$('fullscreen').onclick = async () => {
+  if (document.fullscreenElement) await document.exitFullscreen()
+  else await document.documentElement.requestFullscreen()
+}
+document.addEventListener('fullscreenchange', () => {
+  const full = !!document.fullscreenElement
+  const btn = $('fullscreen')
+  btn.querySelector('use')!.setAttribute('href', full ? '#shrink' : '#expand')
+  btn.title = full ? 'Exit fullscreen' : 'Fullscreen'
+  btn.setAttribute('aria-label', btn.title)
+})
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || panel.open) return
+  if (e.code === 'KeyM' && !e.repeat) toggleAudio()
+  if (
+    mode === 'menu' &&
+    (e.code === 'Enter' || e.code === 'Space') &&
+    !(e.target instanceof HTMLButtonElement)
+  ) {
+    e.preventDefault()
+    if (!e.repeat) start()
+    return
+  }
+  if (mode !== 'flying') return
+  if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (!e.repeat) pause()
+    e.preventDefault()
+    return
+  }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
+  if (!e.repeat) pending.add(e.code)
+  keys.add(e.code)
+})
+window.addEventListener('keyup', (e) => keys.delete(e.code))
+window.addEventListener('blur', () => {
+  clear()
+  pause()
+})
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pause()
+})
+window.addEventListener('contextmenu', (e) => e.preventDefault())
+view.renderer.domElement.addEventListener('mousedown', (e) => {
+  if (mode === 'flying' && (e.button === 0 || e.button === 2)) {
+    mouse = e.buttons
+    pending.add(e.button === 0 ? 'KeyQ' : 'KeyE')
+  }
+})
+window.addEventListener('mouseup', (e) => (mouse &= e.buttons))
+window.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' || mode !== 'flying') return
+  const el = e.target as HTMLElement
+  if (el.dataset.code) {
+    el.setPointerCapture(e.pointerId)
+    held.set(e.pointerId, el.dataset.code)
+    pending.add(el.dataset.code)
+    el.classList.add('pressed')
+  } else if (el.id === 'world' && finger === -1) {
+    drag.set(e.clientX, e.clientY)
+    finger = e.pointerId
+  }
+})
+window.addEventListener('pointermove', (e) => {
+  if (finger === e.pointerId) {
+    stick.set((e.clientX - drag.x) / 72, (drag.y - e.clientY) / 72).clampScalar(-1, 1)
+  }
+})
+function endTouch(e: PointerEvent) {
+  if (finger === e.pointerId) {
+    stick.set(0, 0)
+    finger = -1
+  }
+  held.delete(e.pointerId)
+  ;(e.target as HTMLElement).classList.remove('pressed')
+}
+window.addEventListener('pointerup', endTouch)
+window.addEventListener('pointercancel', endTouch)
+
+const introAnchors = [new T.Vector3(), new T.Vector3()]
+const camLocal = new T.Vector3(),
+  camFlight = new T.Vector3(),
+  axis = new T.Vector3(0, 1, 0)
+const lerp = T.MathUtils.lerp
+function pose(dt: number) {
+  const { position, velocity } = game
+  const menu = mode === 'menu'
+  const speed = velocity.length()
+  const aspect = camera.aspect,
+    portrait = aspect <= 0.8
+  const drift = Math.sin(time * 0.32)
+  bank = T.MathUtils.damp(bank, game.bank, 6.5, dt)
+  boost = T.MathUtils.damp(boost, game.boosting ? 1 : 0, 5, dt)
+  const introYaw = portrait ? -0.192 + drift * 0.025 : aspect < 1.18 ? -0.141 + drift * 0.02 : drift * 0.019
+  if (menu) {
+    position.set(8 * Math.sin(0.23 * time), 200 + 2 * Math.sin(0.44 * time), 14 * Math.cos(0.31 * time))
+    introAnchors[0].set(-139, 355, -130)
+    introAnchors[1].set(195, 275, -119)
+  }
+  const d = demo * demo * (3 - 2 * demo)
+  const heading = -game.yaw
+  const diff = heading - cameraHeading
+  cameraHeading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-dt * 7))
+  cameraPitch = T.MathUtils.damp(cameraPitch, Math.atan2(velocity.y, speed) * 0.57, 4.6, dt)
+  const z = portrait ? 5.35 : 4.35 + Math.max(0, 1.45 - aspect) * 1.15
+  const heroX = portrait ? -0.38 : -Math.max(0.99, 0.78 * aspect)
+  const introFov = portrait ? 69 : 58
+  const introPitch = portrait ? 0.022 : -0.095
+  const fov = T.MathUtils.lerp(65, 79, Math.min(1, speed / 108)) + boost * 11
+  camera.fov = lerp(fov, introFov, d)
+  camera.updateProjectionMatrix()
+  camLocal
+    .set(
+      heroX + 0.056 * Math.sin(time * 0.57),
+      portrait ? 0.76 : 1.264 + Math.sin(time * 0.93) * 0.049,
+      z + 0.12 * Math.sin(0.61 * time),
+    )
+    .applyAxisAngle(axis, introYaw)
+  camFlight
+    .set(-bank * 0.47, 1.69 - Math.sin(cameraPitch) * 6, 6.48 + boost * 0.91)
+    .applyAxisAngle(axis, cameraHeading)
+  camera.position.copy(camFlight.lerp(camLocal, d)).add(position)
+  camera.rotation.set(
+    lerp(-0.08 + cameraPitch, introPitch, d),
+    lerp(cameraHeading, introYaw, d),
+    lerp(-bank * 0.141, 0.007 * drift, d),
+    'YXZ',
+  )
+  runner.root.position.copy(position)
+  runner.root.rotation.set(
+    lerp(-0.41 + velocity.y * 0.009 - boost * 0.29, -0.3 + 0.031 * Math.sin(time), d),
+    heading + (introYaw - heading - 0.44 + 0.071 * drift) * d,
+    lerp(-bank * 0.56, -0.244 + 0.022 * Math.cos(time * 0.86), d),
+    'YXZ',
+  )
+  const anchors = menu ? introAnchors : game.anchors
+  runner.update(time, d, bank, boost, !!anchors[0], !!anchors[1])
+  for (const target of targets) {
+    const dist = position.distanceTo(target.center)
+    const object = target.mesh
+    object.visible = !menu && target.active && dist < 615
+    if (!object.visible) continue
+    const scale = Math.min(1, (615 - dist) / 140)
+    object.scale.setScalar(scale)
+    if (target.core) {
+      object.lookAt(position)
+      object.position.y = target.center.y + Math.sin(time * 1.7) * 2.8
+    } else object.rotation.z = Math.sin(time * 1.6) * 0.15
+  }
+  fx.update(time, dt, runner, camera, anchors, boost, d, velocity)
+  view.draw(time, Math.min(1, boost + 0.24 * d + Math.max(0, speed - 59) * 0.014), flash)
+  if (!menu) {
+    renderHud()
+    sound.ambient(speed, boost, game.anchors.some(Boolean))
+  }
+}
+
+let previous = performance.now(),
+  scale = 1,
+  slow = 0,
+  fast = 0
+let dirty = true
+window.addEventListener('resize', () => {
+  view.resize(scale)
+  dirty = true
+})
+const tick = (now: number) => {
+  requestAnimationFrame(tick)
+  const delta = (now - previous) / 1000
+  previous = now
+  if (!panorama.image || (!animating && !dirty)) return
+  dirty = false
+  const dt = animating ? Math.max(0, Math.min(0.14, delta)) : 0
+  if (animating) {
+    time += dt
+    if (mode === 'flying') {
+      demo = Math.max(0, demo - dt * 1.21)
+      flash = T.MathUtils.damp(flash, 0, 12, dt)
+      noticeTime = Math.max(0, noticeTime - dt)
+      readInput()
+      accumulator += dt
+      while (accumulator >= 0.01) {
+        game.step(0.01, input)
+        pending.clear()
+        accumulator -= 0.01
+      }
+      slow = delta > 0.037 ? slow + (delta > 0.16 ? 5 : 1) : Math.max(0, slow - 1)
+      fast = delta < 0.019 ? fast + 1 : 0
+      if ((slow >= 10 && scale > 0.49) || (fast > 240 && scale < 0.99)) {
+        scale = T.MathUtils.clamp(scale + (slow >= 10 ? -0.26 : 0.13), 0.48, 1)
+        view.resize(scale)
+        slow = fast = 0
+      }
+    } else if (scale < 0.99) {
+      scale = 1
+      view.resize(scale)
+    }
+  }
+  pose(dt)
+}
+requestAnimationFrame(tick)
