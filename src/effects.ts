@@ -5,6 +5,7 @@ import { rng } from './route'
 const cyan = new T.Color(0.031, 1.12, 3.4)
 const amber = new T.Color(4.1, 0.95, 0.074)
 const petir = new T.Color(0.06, 3.1, 3.8)
+const storm = new T.Color(4, 0.16, 1.3)
 const rand = rng(2351)
 const dummy = new T.Vector3()
 
@@ -320,14 +321,26 @@ export class Effects {
   cut() {
     this.slashLife = 0.31
   }
-  impact(point: T.Vector3, core: boolean, charged: number) {
-    this.sparks.burst(point, 115, core ? 5 : 2.1, core ? new T.Color(4, 0.16, 1.3) : amber)
+  impact(point: T.Vector3, core: boolean, charged: number, facing: T.Quaternion) {
+    if (core) {
+      // Blow fragments out from the rim so the next gate stays visible.
+      for (let i = 0; i < 42; i++) {
+        const angle = (i + rand()) * Math.PI * 2 / 42
+        this.d.set(Math.cos(angle), Math.sin(angle), 0).applyQuaternion(facing)
+        this.offset.copy(point).addScaledVector(this.d, 8 + rand() * 5)
+        this.v.copy(this.d).multiplyScalar(22 + rand() * 38)
+        const color = charged && i % 3 === 0 ? petir : storm
+        this.sparks.emit(this.offset, this.v, color, 0.2 + rand() * 0.27, 0.35 + rand() * 0.55)
+      }
+    } else {
+      this.sparks.burst(point, 115, 2.1)
+      if (charged) this.sparks.burst(point, 64, 2.5, petir)
+    }
     if (!core && !charged) return
     this.haloLife = 0.54
     this.radius = core ? 43 + charged * 6 : 22
     this.halo.position.copy(point)
     this.halo.material.color.copy(charged ? petir : amber)
-    if (charged) this.sparks.burst(point, 64, core ? 6 : 2.5, petir)
   }
   hook(point: T.Vector3) {
     this.sparks.burst(point, 62, 3.4)

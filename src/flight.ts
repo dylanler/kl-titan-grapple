@@ -7,6 +7,7 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const windup = 1.06
 const windowLength = 0.4
 const rushDuration = 2
+const strikeLead = 0.28
 export interface Input {
   cables: boolean[]
   steer: number
@@ -16,7 +17,7 @@ export interface Input {
 }
 export type Event =
   | { type: 'hook'; point: T.Vector3 }
-  | { type: 'hit'; point: T.Vector3; core: boolean; points: number; charged: number }
+  | { type: 'hit'; point: T.Vector3; core: boolean; points: number; charged: number; timed: boolean }
   | { type: 'bump'; lostCharges: number }
   | { type: 'release' | 'cut' | 'reset' | 'ready' | 'pecut' }
 
@@ -36,6 +37,7 @@ export class Flight {
   private slashBuffer = 0
   private slashHeld = false
   private slashTime = 0
+  private petirTime = 0
   private invulnerable = 0
   private streakTime = 0
   private recovering = false
@@ -61,6 +63,15 @@ export class Flight {
   }
   get slashRange() {
     return 38 + this.charges * 8
+  }
+  get strikeCue() {
+    // Project onto the upcoming flight segment, including oblique passes.
+    return this.targets.some((t) => {
+      if (!t.active || !t.core) return false
+      const delta = this.offset.subVectors(t.center, this.position)
+      const closest = clamp(delta.dot(this.velocity) / this.velocity.lengthSq(), 0, strikeLead)
+      return delta.addScaledVector(this.velocity, -closest).length() < this.slashRange
+    })
   }
   get comboLife() {
     return this.combo ? this.streakTime / 8 : 0
@@ -134,7 +145,7 @@ export class Flight {
   cancelInputs() {
     this.cancelRelease()
     this.slashHeld = false
-    this.slashBuffer = 0
+    this.slashBuffer = this.petirTime = 0
   }
 
   private launch() {
@@ -232,14 +243,17 @@ export class Flight {
     this.streakTime = 8
     const style = this.anchors.filter(Boolean).length * 100
     const charged = t.core ? this.charges : Number(this.rushTime > 0)
-    if (t.core) this.charges = 0
-    else this.charges = Math.min(3, this.charges + charged)
-    const bonus = charged * (t.core ? 350 : 250)
+    const timed = t.core && charged > 0 && this.petirTime > 0
+    let bonus = charged * 250
+    if (t.core) {
+      bonus = charged * (timed ? 350 : 100)
+      this.charges = this.petirTime = 0
+    } else this.charges = Math.min(3, this.charges + charged)
     const points = ((t.core ? 650 : cut ? 250 : 100) + style + bonus) * this.combo
     this.score += points
     this.gas = Math.min(100, this.gas + (t.core ? 55 : 23))
     this.velocity.addScaledVector(this.direction, (t.core ? 22 : 9) + this.combo * 0.75)
-    this.emit({ type: 'hit', point: t.center, core: t.core, points, charged })
+    this.emit({ type: 'hit', point: t.center, core: t.core, points, charged, timed })
   }
 
   step(dt: number, input: Input) {
@@ -247,7 +261,11 @@ export class Flight {
       v = this.velocity
     this.slashTime -= dt
     // Buffer new taps only. Releasing a held slash cancels auto-repeat.
-    this.slashBuffer = input.slash && !this.slashHeld ? 0.14 : Math.max(0, this.slashBuffer - dt)
+    const pressed = input.slash && !this.slashHeld
+    this.slashBuffer = pressed ? 0.14 : Math.max(0, this.slashBuffer - dt)
+    // Time from the player's press, never the auto-repeat. Give the cue
+    // another 40 ms for drag and fixed-step rounding at the edge of reach.
+    this.petirTime = pressed ? strikeLead + 0.04 : Math.max(0, this.petirTime - dt)
     this.slashHeld = input.slash
     this.rushTime = Math.max(0, this.rushTime - dt)
     this.streakTime -= dt

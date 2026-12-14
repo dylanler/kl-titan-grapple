@@ -87,14 +87,15 @@ const game = new Flight(blocks, targets, (event) => {
       sound.bump()
       break
     case 'hit':
-      sound.hit(game.combo, event.core, event.charged)
-      fx.impact(event.point, event.core, event.charged)
+      sound.hit(game.combo, event.core, event.core && !event.timed ? 0 : event.charged)
+      fx.impact(event.point, event.core, event.charged, camera.quaternion)
       fx.cut()
-      flash = event.core ? 0.38 : 0.18
+      flash = event.core ? 0.21 : 0.18
       if (event.core) kick = 0.84
-      const label = event.core ? 'Storm core' : 'Wau ring'
-      const special = event.core ? 'Petir ×' + event.charged : 'Petir ' + game.charges + '/3'
-      notify(`${event.charged ? special : label}   +${event.points}`)
+      let label = event.core ? 'Storm core' : 'Wau ring'
+      if (event.core && event.charged) label = event.timed ? 'Petir ×' + event.charged : 'Assist'
+      else if (event.charged) label = 'Petir ' + game.charges + '/3'
+      notify(`${label}   +${event.points}`)
       if (game.score > best) {
         best = game.score
         $('best').textContent = pad(best)
@@ -155,15 +156,9 @@ function renderCue() {
   $('hud').classList.toggle('ready', game.ready)
   $('petir').hidden = !game.charges
   charges.forEach((pip, i) => pip.classList.toggle('charged', game.charges > i))
-  const strike = targets.some((t) => {
-    if (!t.active || !t.core) return false
-    // Prompt only if this slash can connect, including oblique passes.
-    bearing.subVectors(t.center, game.position)
-    const closest = T.MathUtils.clamp(bearing.dot(game.velocity) / game.velocity.lengthSq(), 0, 0.29)
-    return bearing.addScaledVector(game.velocity, -closest).length() < game.slashRange
-  })
+  const strike = game.strikeCue
   $('hud').classList.toggle('strike', strike)
-  if (strike) showCue('strike', coarse.matches ? 'Slash now' : 'F · Slash now')
+  if (strike) showCue('strike', coarse.matches ? 'Tap Slash' : 'Tap F · Slash')
   else if (game.ready) showCue('ready', 'Release!', game.chargeProgress)
   else if (attached && game.chargeProgress > 0)
     showCue('swing', game.launches ? 'Hold' : 'Release on cyan', game.chargeProgress)
@@ -343,7 +338,8 @@ window.addEventListener('keydown', (e) => {
     return
   }
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
-  if (!e.repeat) pending.add(e.code)
+  if (e.repeat) return
+  pending.add(e.code)
   keys.add(e.code)
 })
 window.addEventListener('keyup', (e) => keys.delete(e.code))

@@ -30,8 +30,9 @@ class Sculpture {
 function wauRing() {
   const g = new Sculpture()
   const edge = new T.Color(1.5, 0.39, 0.015)
-  // A dark backing keeps the gold rim distinct against the setting sun.
-  g.add(new T.RingGeometry(14.65, 17.35, 80), [0, 0, -0.23], new T.Color(0.13, 0.035, 0.02))
+  // Wide ink outlines flank the gold from either approach, even against the sun.
+  g.add(new T.RingGeometry(13.85, 15.6, 80), [0, 0, 0], dark)
+  g.add(new T.RingGeometry(16.8, 18.8, 80), [0, 0, 0], dark)
   for (const [r, w, color] of [
     [16.2, 0.72, edge],
     [16.1, 0.39, amber],

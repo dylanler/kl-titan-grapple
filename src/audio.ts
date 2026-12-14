@@ -6,6 +6,7 @@ export class Soundtrack {
   private context?: AudioContext
   private master?: GainNode
   private music?: GainNode
+  private airflow?: GainNode
   private effects?: GainNode
   private clips: Partial<Record<Track, AudioBuffer | null>> = {}
   private requested = false
@@ -31,6 +32,8 @@ export class Soundtrack {
       this.music = ctx.createGain()
       this.music.gain.value = 0.28
       this.music.connect(this.master)
+      this.airflow = ctx.createGain()
+      this.airflow.connect(this.master)
       this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
       const data = this.noise.getChannelData(0)
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
@@ -80,14 +83,21 @@ export class Soundtrack {
       this.voice = voice
       voice.buffer = buffer
       voice.connect(this.master!)
-      this.music!.gain.setTargetAtTime(0.12, ctx.currentTime, 0.04)
+      this.duck(true)
       voice.onended = () => {
         this.voice = undefined
-        this.music!.gain.setTargetAtTime(0.28, ctx.currentTime, 0.22)
         this.sync()
+        if (!this.voice) this.duck(false)
       }
       voice.start()
     }
+  }
+  private duck(speaking: boolean) {
+    if (!this.context) return
+    const at = this.context.currentTime
+    this.music!.gain.setTargetAtTime(speaking ? 0.12 : 0.28, at, speaking ? 0.04 : 0.22)
+    // Duck downstream of the per-frame wind, boost and cable envelopes.
+    this.airflow!.gain.setTargetAtTime(speaking ? 0.22 : 1, at, speaking ? 0.02 : 0.18)
   }
   private clearVoice() {
     this.queue.length = 0
@@ -96,7 +106,7 @@ export class Soundtrack {
       this.voice.stop()
       this.voice = undefined
     }
-    if (this.context) this.music!.gain.setTargetAtTime(0.28, this.context.currentTime, 0.05)
+    this.duck(false)
   }
   private rush(frequency: number, q: number) {
     const ctx = this.context!,
@@ -109,7 +119,7 @@ export class Soundtrack {
     filter.Q.value = q
     const out = ctx.createGain()
     out.gain.value = 0
-    src.connect(filter).connect(out).connect(this.master!)
+    src.connect(filter).connect(out).connect(this.airflow!)
     src.start()
     return out
   }

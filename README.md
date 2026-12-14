@@ -27,7 +27,7 @@ Fly through gold rings to score. Slashing adds range and points, and a slash is 
 
 Release the last cable when it shines cyan to launch **Pecut**. Tighter, faster arcs reach the cue sooner. You have two seconds to catch a ring before the burst fades. Grappling again ends the burst early.
 
-Each Pecut ring adds 250 points before the combo multiplier and stores one **Petir** charge, up to three. Your next successful core slash spends them all for 8 m of extra reach and 350 extra base points each. Impacts drain the bank.
+Each Pecut ring adds 250 points before the combo multiplier and stores one **Petir** charge, up to three. Your next successful core slash spends them all for 8 m of extra reach each. Tap slash on the pink cue for 350 extra base points per charge. Holding slash assists with repeated cuts for 100 points per charge. Impacts drain the bank.
 
 ## Implementation
 

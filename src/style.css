@@ -513,9 +513,6 @@ body[data-mode='menu'] :is(#hud, #break),
   top: max(17%, 78px);
   background: #ac1649;
 }
-#hud.strike #notice {
-  visibility: hidden;
-}
 #hud.strike #touch button[data-code='KeyF'],
 #hud.strike .hints span:last-child kbd {
   background: #ac1649;
@@ -536,10 +533,12 @@ body[data-mode='menu'] :is(#hud, #break),
 }
 #notice {
   position: absolute;
-  top: 24%;
-  width: 100%;
-  text-align: center;
-  font: italic 800 clamp(22px, 2.5vw, 44px) 'Barlow Condensed';
+  top: calc(var(--edge) + 82px);
+  left: var(--pad);
+  padding: 3px 10px 4px;
+  border-left: 3px solid currentColor;
+  background: linear-gradient(90deg, #06102adb, #06102a8a);
+  font: italic 800 clamp(18px, 1.7vw, 28px)/1.1 'Barlow Condensed';
   color: var(--yellow);
   text-shadow: 0 2px 8px #070a20;
   letter-spacing: 0.04em;
@@ -688,14 +687,17 @@ body[data-mode='menu'] :is(#hud, #break),
   #target-info {
     top: calc(var(--edge) + 39px);
   }
+  #notice {
+    top: calc(var(--edge) + 70px);
+    font-size: 16px;
+  }
   #panel {
     padding: 24px 22px;
   }
 }
 @media (max-height: 540px) and (orientation: landscape) {
   #notice {
-    top: 16%;
-    font-size: 19px;
+    font-size: 16px;
   }
   #cue {
     top: 31%;

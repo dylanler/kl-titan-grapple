@@ -180,7 +180,7 @@ test('clearing inputs on pause discards queued taps and releasing slash stops au
   assert.deepEqual(events, ['cut', 'cut'])
 })
 
-test('opening double, right, double swing line cashes all three Petir charges at the skybridge', () => {
+test('only a fresh press earns full Petir on the same three-charge skybridge line', () => {
   // The four building faces used along the opening line.
   const blocks = [
     { x: -142, z: -134, w: 68, d: 75, h: 231, base: 0 },
@@ -194,19 +194,25 @@ test('opening double, right, double swing line cashes all three Petir charges at
     core: i === 4,
     center: route.getPointAt(i / count),
   }))
-  const hits = []
-  const f = new Flight(blocks, targets, e => {
-    if (e.type === 'hit') hits.push([e.charged, e.points])
-  })
-  for (let tick = 0; tick < 970; tick++) {
-    const both = (tick >= 10 && tick < 135) || (tick >= 545 && tick < 655)
-    run(f, 1, {
-      cables: [both, both || (tick >= 285 && tick < 415)],
-      slash: [235, 475, 740, 900].includes(tick),
-      boost: tick >= 790,
+  for (const assist of [false, true]) {
+    const hits = []
+    const f = new Flight(blocks, targets, e => {
+      if (e.type === 'hit') hits.push(e)
     })
+    for (let tick = 0; tick < 970; tick++) {
+      const both = (tick >= 10 && tick < 135) || (tick >= 545 && tick < 655)
+      if (tick === 900) assert.ok(f.strikeCue)
+      run(f, 1, {
+        cables: [both, both || (tick >= 285 && tick < 415)],
+        slash: [235, 475, 740].includes(tick) || (assist ? tick >= 790 : tick === 900),
+        boost: tick >= 790,
+      })
+    }
+    assert.equal(f.launches, 3)
+    assert.equal(f.charges, 0)
+    assert.deepEqual(hits.map(e => e.charged), [1, 1, 1, 3])
+    assert.equal(hits[3].timed, !assist)
+    assert.equal(hits[3].points, assist ? 3800 : 6800)
+    assert.equal(f.score, assist ? 6800 : 9800)
   }
-  assert.equal(f.launches, 3)
-  assert.deepEqual(hits, [[1, 500], [1, 1000], [1, 1500], [3, 6800]])
-  assert.equal(f.score, 9800)
 })

@@ -6,16 +6,22 @@ import { Soundtrack } from '../src/audio.ts'
 // Log Web Audio scheduling without needing recordings or an audio device.
 function fixture(t, response = async url => ({ ok: true, arrayBuffer: async () => url })) {
   const clips = []
+  const loops = []
   let tones = 0
   const param = {
-    setTargetAtTime() {}, setValueAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {},
+    setTargetAtTime(target) { this.target = target },
+    setValueAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {},
   }
   const node = () => ({
     gain: { ...param }, frequency: { ...param }, Q: {},
-    connect(to) { return to },
+    connect(to) {
+      this.output = to
+      return to
+    },
     disconnect() {},
     start() {
       if (typeof this.buffer === 'string') clips.push(this)
+      else if (this.loop) loops.push(this)
     },
     stop() { this.stopped = true },
   })
@@ -45,10 +51,29 @@ function fixture(t, response = async url => ({ ok: true, arrayBuffer: async () =
   return {
     sound: new Soundtrack(), clips,
     tracks: () => clips.map(c => c.buffer),
+    // Each noise loop passes through a filter and a per-frame gain before the shared bus.
+    airflow: () => loops.map(src => src.output.output.output.gain.target),
     suspended: () => suspended,
     tones: () => tones,
   }
 }
+
+test('wind, boost and cable noise duck through both voices and recover on end or mute', async t => {
+  const { sound, airflow, clips } = fixture(t)
+  sound.launch()
+  await flush()
+  sound.ambient(130, 1, true)
+  assert.deepEqual(airflow(), [0.22, 0.22, 0.22])
+  sound.hit(1, false, 1)
+  clips[1].onended()
+  sound.ambient(110, 1, false)
+  assert.deepEqual(airflow(), [0.22, 0.22, 0.22])
+  clips[2].onended()
+  assert.deepEqual(airflow(), [1, 1, 1])
+  sound.launch()
+  sound.mute(true)
+  assert.deepEqual(airflow(), [1, 1, 1])
+})
 
 test('voice lines wait their turn, pause preserves the loop and restart clears old sources', async t => {
   const { sound, clips, tracks, suspended, tones } = fixture(t)
