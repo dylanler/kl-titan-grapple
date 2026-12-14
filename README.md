@@ -1,6 +1,6 @@
 # ANGIN KL · SKY-GRAPPLE
 
-A third-person WebGL 2 flight game built in Vite, TypeScript and Three.js. The skyline is a stylized layout designed for swinging. The city, character, effects, and target geometry are generated locally. The cloud panorama and fonts ship with the game. Web Audio synthesizes the score and effects after interaction.
+A third-person WebGL 2 flight game built in Vite, TypeScript and Three.js. The skyline is a stylized layout designed for swinging. The city, character, effects, and target geometry are generated locally. The cloud panorama and fonts ship with the game. Web Audio starts after interaction.
 
 ## Run
 
@@ -25,9 +25,14 @@ The reels select building faces on each side. Release a cable to carry momentum 
 
 Fly through gold rings to score. Slashing adds range and points, and a slash is required to destroy a storm core. Each attached cable adds 100 points per hit before the combo multiplier. Hits restore gas and keep your combo alive for eight seconds. Impacts break the combo. Best score and sound preferences are saved locally when browser storage is available.
 
+Release the last cable when it shines cyan to launch **Pecut**. Tighter, faster arcs reach the cue sooner. You have two seconds to catch a ring before the burst fades. Grappling again ends the burst early.
+
+Each Pecut ring adds 250 points before the combo multiplier and stores one **Petir** charge, up to three. Your next successful core slash spends them all for 8 m of extra reach and 350 extra base points each. Impacts drain the bank.
+
 ## Implementation
 
 - `flight.ts` integrates velocity, lift, drag, cable tension and collisions at 100 Hz. Tower contacts use simplified bounding volumes.
 - `city.ts` batches geometry by district and builds a sun-aligned texture for fog lighting. `renderer.ts` renders an HDR scene, selects bright pixels for bloom, then tone maps the composite. Resolution adjusts during play.
 - `runner.ts`, `targets.ts` and `effects.ts` build the character and airborne objects. `route.ts` defines the circuit.
-- `audio.ts` synthesizes wind, gas, reel sounds and music. `main.ts` manages input, the camera, UI and game loop.
+- `audio.ts` synthesizes the flight effects. It loops `public/score.mp3`, plays `public/intro.mp3` at unmuted launch and queues `public/payoff.mp3` on the first unmuted hit each flight. If the score fails to load, procedural music takes over.
+- `main.ts` manages input, the camera, UI and game loop.

@@ -4,6 +4,7 @@ import { rng } from './route'
 
 const cyan = new T.Color(0.031, 1.12, 3.4)
 const amber = new T.Color(4.1, 0.95, 0.074)
+const petir = new T.Color(0.06, 3.1, 3.8)
 const rand = rng(2351)
 const dummy = new T.Vector3()
 
@@ -16,6 +17,7 @@ function cable() {
         to: { value: new T.Vector3() },
         size: { value: new T.Vector2() },
         time: { value: 0 },
+        ready: { value: 0 },
       },
       transparent: true,
       side: T.DoubleSide,
@@ -35,7 +37,7 @@ function cable() {
       }`,
       fragmentShader: `
       varying vec2 st;
-      uniform float time;
+      uniform float time,ready;
       void main(){
         float a=st.x-.5;
         vec3 c=vec3(.007,.014,.036)+vec3(.125,.12,.13)*smoothstep(.1,.2,a);
@@ -43,6 +45,7 @@ function cable() {
         c+=vec3(1.2,.56,.16)*shine;
         float streak=fract(sqrt(st.y)*3.-time*1.24);
         c+=vec3(1.,.53,.13)*smoothstep(.88,1.,streak)*(.35+shine);
+        c+=ready*vec3(.06,2.1,3.4)*(.55+shine+streak*streak);
         gl_FragColor=vec4(c,1.-smoothstep(.28,.46,abs(a)));
       }`,
     }),
@@ -153,6 +156,10 @@ class Sparks {
       this.emit(p, dummy, c, 0.18 + rand() * 0.66, (0.07 + rand() * 0.43) * scale)
     }
   }
+  reset() {
+    this.age.fill(0)
+    this.scale.fill(0)
+  }
   update(dt: number) {
     for (let i = 0; i < pool; i++) {
       if (this.age[i] <= 0) continue
@@ -186,10 +193,89 @@ function slash() {
   )
   return mesh
 }
+
+// A pair of swept wau wings. Gold inlays and a cut diamond at each tip
+// echo the kite on the launch screen. Both wings share one draw call.
+function wau() {
+  const vertices: number[] = [], colors: number[] = []
+  for (const side of [-1, 1]) {
+    function facet(x: number, y: number, u: number, v: number, a: number, b: number, tint: T.Color) {
+      for (const [h, k] of [[x, y], [u, v], [a, b]]) {
+        vertices.push(h * side, k, h * h * 0.095)
+        colors.push(tint.r, tint.g, tint.b)
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      const y = 0.59 - 0.225 * i
+      const x = 3.68 - i * 0.6
+      const tip = 1.54 - i * 0.68
+      facet(0.34, y, x, tip, x * 0.66, tip - 0.45, cyan)
+      facet(0.34, y, x, tip, x - 0.24, tip - 0.17, petir)
+      facet(0.43, y - 0.14, x * 0.66, tip - 0.45, 0.92, y - 0.15, amber)
+    }
+    for (const s of [-1, 1]) {
+      facet(3.1, 0.82, 3.1 + s * 0.21, 0.44, 3.1, 0.59, amber)
+      facet(3.1, 0.23, 3.1 + s * 0.21, 0.44, 3.1, 0.32, petir)
+    }
+  }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
+  geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+  return new T.Mesh(geo, new T.MeshBasicMaterial({
+    vertexColors: true, transparent: true, side: T.DoubleSide, depthWrite: false,
+    blending: T.AdditiveBlending,
+  }))
+}
+
+// A broken halo with three lightning forks. Local Z points back at the pilot.
+function thunderclap() {
+  const vertices: number[] = []
+  function vertex(angle: number, radius: number, z = 0) {
+    vertices.push(Math.cos(angle) * radius, Math.sin(angle) * radius, z)
+  }
+  for (let i = 0; i < 36; i++) {
+    const a = i * Math.PI / 18
+    vertex(a, 1)
+    vertex(a + 0.16, 1)
+    vertex(a + 0.06, i % 3 ? 0.97 : 0.83)
+    vertex(a, 1.03)
+    vertex(a + 0.08, 1.04)
+    vertex(a + 0.056, i % 3 ? 1.08 : 1.32)
+  }
+  const lightning = rng(739)
+  for (let i = 0; i < 3; i++) {
+    const base = i * Math.PI * 2 / 3
+    let a = base, r = 0
+    for (let j = 0; j < 18; j++) {
+      const z = j / 18, next = (j + 1) / 18
+      const b = base + (lightning() - 0.5) * 0.62
+      const radius = Math.sin(next * Math.PI) * (0.29 + lightning() * 0.17)
+      const width = 0.022 * (1 - z) + 0.004
+      vertex(a, r, z)
+      vertex(a, r + width, z)
+      vertex(b, radius, next)
+      vertex(a, r + width, z)
+      vertex(b, radius + width, next)
+      vertex(b, radius, next)
+      a = b
+      r = radius
+    }
+  }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
+  return new T.Mesh(geo, new T.MeshBasicMaterial({
+    color: petir, transparent: true, side: T.DoubleSide, depthWrite: false,
+    blending: T.AdditiveBlending,
+  }))
+}
 export class Effects {
   private cables = [cable(), cable()]
   private flames = [plume(), plume()]
   private arcs = [slash(), slash()]
+  private wings = wau()
+  private halo = thunderclap()
+  private haloLife = 0
+  private radius = 0
   private sparks = new Sparks()
   private motes: T.LineSegments
   private slashLife = 0
@@ -224,13 +310,23 @@ export class Effects {
       }),
     )
     this.motes.frustumCulled = false
-    scene.add(...this.cables, ...this.flames, ...this.arcs, this.sparks.mesh, this.motes)
+    scene.add(...this.cables, ...this.flames, ...this.arcs, this.sparks.mesh, this.motes, this.wings, this.halo)
+  }
+  reset() {
+    this.slashLife = this.haloLife = 0
+    this.sparks.reset()
   }
   cut() {
     this.slashLife = 0.31
   }
-  impact(point: T.Vector3, core = false) {
+  impact(point: T.Vector3, core: boolean, charged: number) {
     this.sparks.burst(point, 115, core ? 5 : 2.1, core ? new T.Color(4, 0.16, 1.3) : amber)
+    if (!core && !charged) return
+    this.haloLife = 0.54
+    this.radius = core ? 43 + charged * 6 : 22
+    this.halo.position.copy(point)
+    this.halo.material.color.copy(charged ? petir : amber)
+    if (charged) this.sparks.burst(point, 64, core ? 6 : 2.5, petir)
   }
   hook(point: T.Vector3) {
     this.sparks.burst(point, 62, 3.4)
@@ -244,7 +340,31 @@ export class Effects {
     power: number,
     demo: number,
     velocity: T.Vector3,
+    ready: boolean,
+    rush: number,
   ) {
+    this.haloLife = Math.max(0, this.haloLife - dt)
+    this.halo.visible = this.haloLife > 0
+    if (this.halo.visible) {
+      const fade = this.haloLife / 0.54
+      const radius = this.radius * (1 - fade * fade * 0.8)
+      const distance = this.halo.position.distanceTo(runner.root.position)
+      this.halo.lookAt(runner.root.position)
+      this.halo.rotateZ(fade * 0.64)
+      this.halo.scale.set(radius, radius, distance)
+      this.halo.material.opacity = 0.76 * fade * fade
+    }
+    this.wings.visible = rush > 0
+    if (rush > 0) {
+      const age = 1 - rush
+      const open = Math.min(1, age * 14)
+      const extent = Math.min(1, rush * 1.7)
+      this.wings.position.copy(runner.root.position)
+      this.wings.quaternion.copy(camera.quaternion)
+      this.wings.rotateZ(-runner.root.rotation.z * 0.1)
+      this.wings.scale.set(0.1 + open * extent, extent, extent)
+      this.wings.material.opacity = open * (0.12 + 0.74 * rush ** 4) * extent
+    }
     this.slashLife = Math.max(0, this.slashLife - dt)
     this.motes.position.copy(camera.position)
     this.motes.quaternion.copy(camera.quaternion)
@@ -267,6 +387,7 @@ export class Effects {
       if (anchor) {
         const u = rope.material.uniforms
         u.time.value = t
+        u.ready.value = ready ? 1 : 0
         u.size.value.set(innerWidth, innerHeight)
         u.from.value.copy(runner.hands[i])
         u.to.value.copy(anchor)

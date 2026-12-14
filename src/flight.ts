@@ -4,6 +4,9 @@ import type { Target } from './targets'
 
 const clamp = T.MathUtils.clamp
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+const windup = 1.06
+const windowLength = 0.4
+const rushDuration = 2
 export interface Input {
   cables: boolean[]
   steer: number
@@ -13,8 +16,9 @@ export interface Input {
 }
 export type Event =
   | { type: 'hook'; point: T.Vector3 }
-  | { type: 'hit'; point: T.Vector3; core: boolean; points: number }
-  | { type: 'release' | 'cut' | 'bump' | 'reset' }
+  | { type: 'hit'; point: T.Vector3; core: boolean; points: number; charged: number }
+  | { type: 'bump'; lostCharges: number }
+  | { type: 'release' | 'cut' | 'reset' | 'ready' | 'pecut' }
 
 export class Flight {
   readonly position = new T.Vector3()
@@ -26,6 +30,11 @@ export class Flight {
   private delta = new T.Vector3()
   private offset = new T.Vector3()
   private tensionTime = 0
+  private winding = 0
+  private sweep = 0
+  private rushTime = 0
+  private slashBuffer = 0
+  private slashHeld = false
   private slashTime = 0
   private invulnerable = 0
   private streakTime = 0
@@ -38,6 +47,24 @@ export class Flight {
   combo = 0
   rings = 0
   cores = 0
+  charges = 0
+  launches = 0
+  get ready() {
+    return this.winding >= windup && this.winding < windup + windowLength
+  }
+  get chargeProgress() {
+    if (this.winding < windup) return this.winding / windup
+    return Math.max(0, 1 - (this.winding - windup) / windowLength)
+  }
+  get rush() {
+    return this.rushTime / rushDuration
+  }
+  get slashRange() {
+    return 38 + this.charges * 8
+  }
+  get comboLife() {
+    return this.combo ? this.streakTime / 8 : 0
+  }
   private blocks: Block[]
   private targets: Target[]
   private emit: (e: Event) => void
@@ -57,6 +84,8 @@ export class Flight {
     this.gas = 100
     this.recovering = this.boosting = false
     this.score = this.combo = this.rings = this.cores = 0
+    this.charges = this.launches = this.rushTime = 0
+    this.cancelInputs()
     this.streakTime = this.slashTime = this.invulnerable = this.tensionTime = 0
     this.targets.forEach((t) => (t.active = true))
   }
@@ -97,6 +126,32 @@ export class Flight {
     this.emit({ type: 'release' })
   }
 
+  // A cancelled pointer or a cleared keyboard on pause isn't a timed release.
+  cancelRelease() {
+    this.winding = 0
+  }
+
+  cancelInputs() {
+    this.cancelRelease()
+    this.slashHeld = false
+    this.slashBuffer = 0
+  }
+
+  private launch() {
+    this.launches++
+    this.rushTime = rushDuration
+    this.velocity.addScaledVector(this.direction, 32)
+    this.velocity.y = Math.max(this.velocity.y, 2)
+    this.emit({ type: 'pecut' })
+  }
+
+  private impact() {
+    const lostCharges = this.charges
+    this.combo = this.charges = this.winding = this.rushTime = 0
+    this.anchors.fill(null)
+    this.emit({ type: 'bump', lostCharges })
+  }
+
   // Each cable is a unilateral distance constraint. A powered reel shortens
   // its rest length, but a slack cable never pushes the runner away.
   private swing(i: number, dt: number) {
@@ -115,6 +170,8 @@ export class Flight {
     this.rest[i] = Math.max(33, Math.min(this.rest[i] - dt * reel, distance))
     const stretch = distance - this.rest[i]
     const tangentSq = Math.max(0, this.velocity.lengthSq() - radial * radial)
+    // Both hands feed one reel. A tight, fast arc reaches the cue sooner.
+    this.sweep = Math.max(this.sweep, Math.sqrt(tangentSq) / distance)
     // Centripetal acceleration holds the arc. Spring and damping absorb
     // the shock of a new catch while preserving tangential momentum.
     const tension = clamp(tangentSq / distance + 23 * stretch + 6 * (reel - radial), 0, 124)
@@ -149,9 +206,7 @@ export class Flight {
       }
       if (this.invulnerable <= 0) {
         this.invulnerable = 0.68
-        this.combo = 0
-        this.anchors.fill(null)
-        this.emit({ type: 'bump' })
+        this.impact()
       }
     }
     if (p.y < 48) {
@@ -163,6 +218,7 @@ export class Flight {
       p.set(0, 200, 0)
       vel.set(4, -1, -41)
       this.anchors.fill(null)
+      this.charges = this.winding = this.rushTime = this.combo = 0
       this.yaw = 0.083
       this.emit({ type: 'reset' })
     }
@@ -175,21 +231,30 @@ export class Flight {
     this.combo = Math.min(12, this.combo + 1)
     this.streakTime = 8
     const style = this.anchors.filter(Boolean).length * 100
-    const points = ((t.core ? 650 : cut ? 250 : 100) + style) * this.combo
+    const charged = t.core ? this.charges : Number(this.rushTime > 0)
+    if (t.core) this.charges = 0
+    else this.charges = Math.min(3, this.charges + charged)
+    const bonus = charged * (t.core ? 350 : 250)
+    const points = ((t.core ? 650 : cut ? 250 : 100) + style + bonus) * this.combo
     this.score += points
     this.gas = Math.min(100, this.gas + (t.core ? 55 : 23))
     this.velocity.addScaledVector(this.direction, (t.core ? 22 : 9) + this.combo * 0.75)
-    this.emit({ type: 'hit', point: t.center, core: t.core, points })
+    this.emit({ type: 'hit', point: t.center, core: t.core, points, charged })
   }
 
   step(dt: number, input: Input) {
     const p = this.position,
       v = this.velocity
     this.slashTime -= dt
+    // Buffer new taps only. Releasing a held slash cancels auto-repeat.
+    this.slashBuffer = input.slash && !this.slashHeld ? 0.14 : Math.max(0, this.slashBuffer - dt)
+    this.slashHeld = input.slash
+    this.rushTime = Math.max(0, this.rushTime - dt)
     this.streakTime -= dt
     this.invulnerable -= dt
     if (this.streakTime <= 0) this.combo = 0
-    if (input.slash && this.slashTime <= 0) {
+    if ((input.slash || this.slashBuffer > 0) && this.slashTime <= 0) {
+      this.slashBuffer = 0
       this.slashTime = 0.46
       this.emit({ type: 'cut' })
     }
@@ -199,6 +264,7 @@ export class Flight {
     if (this.gas === 0) this.recovering = true
     if (this.gas > 22 || !input.boost) this.recovering = false
     this.direction.set(Math.sin(this.yaw), 0, -Math.cos(this.yaw))
+    const wasAttached = this.anchors.some(Boolean)
     for (let i = 0; i < 2; i++) {
       this.cooldown[i] -= dt
       if (input.cables[i]) {
@@ -206,6 +272,12 @@ export class Flight {
       } else if (this.anchors[i]) this.letGo(i)
     }
     const attached = this.anchors.some(Boolean)
+    if (!attached) {
+      // Give the last cable a little grace at both ends of the visible cue.
+      if (wasAttached && this.winding >= windup - 0.08 && this.winding <= windup + windowLength + 0.1)
+        this.launch()
+      this.winding = 0
+    } else this.rushTime = 0
     this.tensionTime = attached ? this.tensionTime + dt : 0
 
     // Mild forward guidance keeps the next ring in sight when coasting.
@@ -219,13 +291,12 @@ export class Flight {
         if (range > 690) t.active = true
         continue
       }
-      if (range < (cut ? (t.core ? 38 : 28) : 17.5)) {
+      if (range < (cut ? (t.core ? this.slashRange : 28) : 17.5)) {
         if (!t.core || cut) this.collect(t, cut)
         else if (range < 12 && this.invulnerable <= 0) {
           this.invulnerable = 1
           v.multiplyScalar(0.53)
-          this.combo = 0
-          this.emit({ type: 'bump' })
+          this.impact()
         }
       }
       if (range < closest && range > 20 && diff.dot(this.direction) > 0.54 * range) {
@@ -235,12 +306,14 @@ export class Flight {
       }
     }
     const speed = Math.hypot(v.x, v.z)
-    const steering = input.steer !== 0 ? input.steer * 1.4 : attached ? 0 : clamp(aim * 1.43, -0.56, 0.56)
+    const guidance = this.rushTime > 0 ? clamp(aim * 3.4, -0.75, 0.75) : clamp(aim * 1.43, -0.56, 0.56)
+    const steering = input.steer !== 0 ? input.steer * 1.4 : attached ? 0 : guidance
     this.yaw += steering * dt
     this.direction.set(Math.sin(this.yaw), 0, -Math.cos(this.yaw))
     const drag = 0.0048 * speed * speed
     const thrust = 8.4 + (this.boosting ? 54 : 0) + (attached ? 3 : 0)
-    const forward = clamp(speed + (thrust - drag) * dt, 24, 104)
+    const limit = 104 + 30 * Math.min(1, this.rushTime * 2)
+    const forward = clamp(speed + (thrust - drag) * dt, 24, limit)
     v.x = this.direction.x * forward
     v.z = this.direction.z * forward
 
@@ -248,7 +321,15 @@ export class Flight {
     const lift = attached ? 4 : clamp(forward * 0.45, 8, 19)
     const control = input.climb ? input.climb * 48 : attached ? 0 : climb * 1.6
     v.y += (-18 + lift + control - v.y * (attached ? 0.65 : 1.6)) * dt
+    this.sweep = 0
     for (let i = 0; i < 2; i++) this.swing(i, dt)
+    if (this.anchors.some(Boolean)) {
+      // Measure the wind-up in arc travel, then use real seconds for the
+      // release window so the fastest swings stay playable on touch.
+      const before = this.winding
+      this.winding += dt * (before < windup ? 0.35 + Math.min(1.1, this.sweep * 2) : 1)
+      if (before < windup && this.ready) this.emit({ type: 'ready' })
+    } else this.winding = 0
     v.y = clamp(v.y, -42, 39)
     p.addScaledVector(v, dt)
     this.collide()

@@ -17,6 +17,8 @@ const targets = createTargets(scene)
 const sound = new Soundtrack()
 const $ = (id: string) => document.getElementById(id)!
 const panel = $('panel') as HTMLDialogElement
+const coarse = matchMedia('(pointer: coarse)')
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const keys = new Set<string>()
 const held = new Map<number, string>()
 const pending = new Set<string>()
@@ -33,6 +35,10 @@ let time = 1,
   cameraHeading = 0,
   cameraPitch = 0
 let demo = 1,
+  elapsed = 0,
+  roll = 0,
+  rollSide = 1,
+  kick = 0,
   noticeTime = 0,
   accumulator = 0,
   animating = true
@@ -58,6 +64,15 @@ const game = new Flight(blocks, targets, (event) => {
     case 'release':
       sound.release()
       break
+    case 'ready':
+      sound.ready()
+      break
+    case 'pecut':
+      roll = 1
+      rollSide = game.bank < 0 ? 1 : -1
+      kick = 1
+      sound.pecut()
+      break
     case 'cut':
       fx.cut()
       sound.cut()
@@ -66,16 +81,20 @@ const game = new Flight(blocks, targets, (event) => {
       notify('Back in KLCC')
       break
     case 'bump':
-      notify('Impact')
+      notify(event.lostCharges ? 'Impact · Petir lost' : 'Impact')
+      roll = kick = 0
       flash = 0.35
       sound.bump()
       break
     case 'hit':
-      sound.hit(game.combo)
-      fx.impact(event.point, event.core)
+      sound.hit(game.combo, event.core, event.charged)
+      fx.impact(event.point, event.core, event.charged)
       fx.cut()
-      flash = 0.23
-      notify(`${event.core ? 'Storm core' : 'Wau ring'}   +${event.points}`)
+      flash = event.core ? 0.38 : 0.18
+      if (event.core) kick = 0.84
+      const label = event.core ? 'Storm core' : 'Wau ring'
+      const special = event.core ? 'Petir ×' + event.charged : 'Petir ' + game.charges + '/3'
+      notify(`${event.charged ? special : label}   +${event.points}`)
       if (game.score > best) {
         best = game.score
         $('best').textContent = pad(best)
@@ -121,22 +140,61 @@ function renderBearing() {
   widget.querySelector('span')!.style.transform = 'rotate(' + angle + 'rad)'
   widget.querySelector('b')!.textContent = Math.round(nearest) + ' M'
 }
+const cue = $('cue')
+const cueText = cue.querySelector('span')!
+const cueMeter = cue.querySelector('i')!
+const charges = $('petir').querySelectorAll('i')
+function showCue(state: string, text: string, amount = 0) {
+  cue.hidden = false
+  if (cue.dataset.state !== state) cue.dataset.state = state
+  if (cueText.textContent !== text) cueText.textContent = text
+  cueMeter.style.transform = 'scaleX(' + amount + ')'
+}
+function renderCue() {
+  const attached = game.anchors.some(Boolean)
+  $('hud').classList.toggle('ready', game.ready)
+  $('petir').hidden = !game.charges
+  charges.forEach((pip, i) => pip.classList.toggle('charged', game.charges > i))
+  const strike = targets.some((t) => {
+    if (!t.active || !t.core) return false
+    // Prompt only if this slash can connect, including oblique passes.
+    bearing.subVectors(t.center, game.position)
+    const closest = T.MathUtils.clamp(bearing.dot(game.velocity) / game.velocity.lengthSq(), 0, 0.29)
+    return bearing.addScaledVector(game.velocity, -closest).length() < game.slashRange
+  })
+  $('hud').classList.toggle('strike', strike)
+  if (strike) showCue('strike', coarse.matches ? 'Slash now' : 'F · Slash now')
+  else if (game.ready) showCue('ready', 'Release!', game.chargeProgress)
+  else if (attached && game.chargeProgress > 0)
+    showCue('swing', game.launches ? 'Hold' : 'Release on cyan', game.chargeProgress)
+  else if (attached && !game.launches) showCue('retry', 'Late · Rehook')
+  else if (game.rush > 0) showCue('rush', game.charges ? 'Pecut' : 'Pecut · Catch a ring', game.rush)
+  else if (!game.launches && elapsed < 5 && elapsed > 0.45 && !noticeTime)
+    showCue('learn', coarse.matches ? 'Hold L or R · Swing' : 'Hold Q or E · Swing')
+  else cue.hidden = true
+}
+function updateReading(id: string, value: string) {
+  const el = $(id)
+  if (el.textContent !== value) el.textContent = value
+}
 function renderHud() {
   renderBearing()
+  renderCue()
   for (let i = 0; i < 2; i++) {
     $('key-' + i).classList.toggle('active', !!game.anchors[i])
   }
   const gas = Math.round(game.gas)
-  $('gas').textContent = gas + '%'
+  updateReading('gas', gas + '%')
   const bar = $('gas-bar').firstElementChild as HTMLElement
   bar.style.transform = 'scaleX(' + game.gas / 100 + ')'
   bar.style.background = gas < 24 ? '#ff7548' : ''
-  $('score').textContent = pad(game.score)
-  $('speed').textContent = Math.round(game.velocity.length() * 3.6).toString()
-  $('altitude').textContent = Math.round(game.position.y) + ' M'
-  $('combo').textContent = game.combo > 1 ? '×' + game.combo : ''
-  $('rings').textContent = String(game.rings)
-  $('cores').textContent = String(game.cores)
+  updateReading('score', pad(game.score))
+  updateReading('speed', Math.round(game.velocity.length() * 3.6).toString())
+  updateReading('altitude', Math.round(game.position.y) + ' M')
+  updateReading('combo', game.combo > 1 ? '×' + game.combo : '')
+  $('combo').style.setProperty('--life', String(game.comboLife))
+  updateReading('rings', String(game.rings))
+  updateReading('cores', String(game.cores))
   $('notice').style.opacity = String(Math.min(1, noticeTime * 3))
 }
 
@@ -165,13 +223,15 @@ function setMode(next: typeof mode) {
   document.body.dataset.mode = mode
   clear()
   accumulator = 0
-  sound.setPlaying(mode === 'flying')
+  if (mode !== 'flying') sound.pause()
   animating = mode !== 'paused'
   if (animating) previous = performance.now()
 }
 function start() {
   panel.close()
   game.reset()
+  fx.reset()
+  elapsed = roll = kick = 0
   demo = 1
   boost = bank = flash = noticeTime = cameraHeading = cameraPitch = 0
   setMode('flying')
@@ -183,19 +243,20 @@ function showPanel(guide: boolean) {
   $('guide').hidden = !guide
   $('paused').hidden = guide
   $('summary').textContent =
-    `${pad(game.score)} pts  ·  ${game.rings} ring${game.rings === 1 ? '' : 's'}  ·  ${game.cores} core${game.cores === 1 ? '' : 's'}`
+    `${pad(game.score)} pts  ·  ${game.rings} ring${game.rings === 1 ? '' : 's'}  ·  ${game.cores} core${game.cores === 1 ? '' : 's'}  ·  ${game.launches} Pecut`
   if (!panel.open) panel.showModal()
   $(guide ? 'got-it' : 'resume').focus({ preventScroll: true })
 }
 function pause() {
   if (mode !== 'flying') return
+  game.cancelInputs()
   setMode('paused')
   showPanel(false)
 }
 function resume() {
   panel.close()
   setMode('flying')
-  sound.unlock()
+  sound.resume()
 }
 function dismiss() {
   if (mode === 'paused') {
@@ -230,6 +291,8 @@ $('back').onclick = () => {
   panel.close()
   setMode('menu')
   game.reset()
+  fx.reset()
+  roll = kick = 0
   demo = 1
   boost = bank = flash = 0
 }
@@ -258,8 +321,12 @@ document.addEventListener('fullscreenchange', () => {
   btn.setAttribute('aria-label', btn.title)
 })
 window.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || panel.open) return
+  if (e.ctrlKey || e.metaKey || e.altKey) return
   if (e.code === 'KeyM' && !e.repeat) toggleAudio()
+  if (panel.open) {
+    if (e.code === 'KeyP' && !e.repeat && mode === 'paused' && $('guide').hidden) resume()
+    return
+  }
   if (
     mode === 'menu' &&
     (e.code === 'Enter' || e.code === 'Space') &&
@@ -299,11 +366,13 @@ window.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' || mode !== 'flying') return
   const el = e.target as HTMLElement
   if (el.dataset.code) {
+    e.preventDefault()
     el.setPointerCapture(e.pointerId)
     held.set(e.pointerId, el.dataset.code)
     pending.add(el.dataset.code)
     el.classList.add('pressed')
   } else if (el.id === 'world' && finger === -1) {
+    e.preventDefault()
     drag.set(e.clientX, e.clientY)
     finger = e.pointerId
   }
@@ -317,6 +386,11 @@ function endTouch(e: PointerEvent) {
   if (finger === e.pointerId) {
     stick.set(0, 0)
     finger = -1
+  }
+  const code = held.get(e.pointerId)
+  if (e.type === 'pointercancel' && code) {
+    pending.delete(code)
+    if (code === 'KeyQ' || code === 'KeyE') game.cancelRelease()
   }
   held.delete(e.pointerId)
   ;(e.target as HTMLElement).classList.remove('pressed')
@@ -353,7 +427,8 @@ function pose(dt: number) {
   const heroX = portrait ? -0.38 : -Math.max(0.99, 0.78 * aspect)
   const introFov = portrait ? 69 : 58
   const introPitch = portrait ? 0.022 : -0.095
-  const fov = T.MathUtils.lerp(65, 79, Math.min(1, speed / 108)) + boost * 11
+  const pulse = reducedMotion.matches ? 0 : kick
+  const fov = lerp(65, 79, Math.min(1, speed / 108)) + boost * 11 + pulse * 9
   camera.fov = lerp(fov, introFov, d)
   camera.updateProjectionMatrix()
   camLocal
@@ -374,10 +449,11 @@ function pose(dt: number) {
     'YXZ',
   )
   runner.root.position.copy(position)
+  const spin = reducedMotion.matches ? 0 : rollSide * Math.PI * 2 * roll * roll * (3 - 2 * roll)
   runner.root.rotation.set(
-    lerp(-0.41 + velocity.y * 0.009 - boost * 0.29, -0.3 + 0.031 * Math.sin(time), d),
+    lerp(-0.41 + velocity.y * 0.009 - boost * 0.29 - pulse * 0.48, -0.3 + 0.031 * Math.sin(time), d),
     heading + (introYaw - heading - 0.44 + 0.071 * drift) * d,
-    lerp(-bank * 0.56, -0.244 + 0.022 * Math.cos(time * 0.86), d),
+    lerp(-bank * 0.56 + spin, -0.244 + 0.022 * Math.cos(time * 0.86), d),
     'YXZ',
   )
   const anchors = menu ? introAnchors : game.anchors
@@ -392,10 +468,14 @@ function pose(dt: number) {
     if (target.core) {
       object.lookAt(position)
       object.position.y = target.center.y + Math.sin(time * 1.7) * 2.8
+      const dial = object.children[0]
+      dial.rotation.z += dt * (dist < 150 ? 2 : 0.64)
+      dial.scale.setScalar(1 + Math.sin(time * 6) * 0.086)
     } else object.rotation.z = Math.sin(time * 1.6) * 0.15
   }
-  fx.update(time, dt, runner, camera, anchors, boost, d, velocity)
-  view.draw(time, Math.min(1, boost + 0.24 * d + Math.max(0, speed - 59) * 0.014), flash)
+  const power = Math.max(boost, game.rush)
+  fx.update(time, dt, runner, camera, anchors, power, d, velocity, game.ready, game.rush)
+  view.draw(time, Math.min(1, power + 0.24 * d + Math.max(0, speed - 59) * 0.014), flash)
   if (!menu) {
     renderHud()
     sound.ambient(speed, boost, game.anchors.some(Boolean))
@@ -422,6 +502,9 @@ const tick = (now: number) => {
     time += dt
     if (mode === 'flying') {
       demo = Math.max(0, demo - dt * 1.21)
+      elapsed += dt
+      roll = Math.max(0, roll - dt / 0.63)
+      kick = T.MathUtils.damp(kick, 0, 6, dt)
       flash = T.MathUtils.damp(flash, 0, 12, dt)
       noticeTime = Math.max(0, noticeTime - dt)
       readInput()

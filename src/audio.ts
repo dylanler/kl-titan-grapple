@@ -1,7 +1,18 @@
-// All sound sources are synthesized after a user gesture.
+type Voice = 'intro' | 'payoff'
+type Track = Voice | 'score'
+
+// Use one gesture-unlocked clock for samples, procedural effects and music.
 export class Soundtrack {
   private context?: AudioContext
   private master?: GainNode
+  private music?: GainNode
+  private effects?: GainNode
+  private clips: Partial<Record<Track, AudioBuffer | null>> = {}
+  private requested = false
+  private score?: AudioBufferSourceNode
+  private voice?: AudioBufferSourceNode
+  private queue: Voice[] = []
+  private celebrated = false
   private wind?: GainNode
   private gas?: GainNode
   private reel?: GainNode
@@ -17,6 +28,9 @@ export class Soundtrack {
       this.master = ctx.createGain()
       this.master.gain.value = this.muted ? 0 : 0.64
       this.master.connect(ctx.destination)
+      this.music = ctx.createGain()
+      this.music.gain.value = 0.28
+      this.music.connect(this.master)
       this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
       const data = this.noise.getChannelData(0)
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
@@ -24,7 +38,65 @@ export class Soundtrack {
       this.gas = this.rush(115, 0.82)
       this.reel = this.rush(2100, 3)
     }
-    if (this.context.state === 'suspended') void this.context.resume()
+    if (this.playing) void this.context.resume().catch(() => {})
+  }
+
+  private async load(track: Track) {
+    try {
+      const response = await fetch('/' + track + '.mp3')
+      if (!response.ok) throw new Error('Audio unavailable')
+      this.clips[track] = await this.context!.decodeAudioData(await response.arrayBuffer())
+    } catch {
+      this.clips[track] = null
+    }
+    this.sync()
+  }
+
+  // Loading can finish in a later round or while paused. Always use the
+  // current round's queue, never a captured copy of its pending dialogue.
+  private sync() {
+    const ctx = this.context
+    if (!ctx || !this.playing || this.muted) return
+    if (!this.requested) {
+      this.requested = true
+      void this.load('score')
+      void this.load('intro')
+      void this.load('payoff')
+    }
+    if (!this.score && this.clips.score) {
+      const score = ctx.createBufferSource()
+      this.score = score
+      score.buffer = this.clips.score
+      score.loop = true
+      score.connect(this.music!)
+      score.start()
+    }
+    while (!this.voice && this.queue.length) {
+      const buffer = this.clips[this.queue[0]]
+      if (buffer === undefined) return
+      this.queue.shift()
+      if (!buffer) continue
+      const voice = ctx.createBufferSource()
+      this.voice = voice
+      voice.buffer = buffer
+      voice.connect(this.master!)
+      this.music!.gain.setTargetAtTime(0.12, ctx.currentTime, 0.04)
+      voice.onended = () => {
+        this.voice = undefined
+        this.music!.gain.setTargetAtTime(0.28, ctx.currentTime, 0.22)
+        this.sync()
+      }
+      voice.start()
+    }
+  }
+  private clearVoice() {
+    this.queue.length = 0
+    if (this.voice) {
+      this.voice.onended = null
+      this.voice.stop()
+      this.voice = undefined
+    }
+    if (this.context) this.music!.gain.setTargetAtTime(0.28, this.context.currentTime, 0.05)
   }
   private rush(frequency: number, q: number) {
     const ctx = this.context!,
@@ -50,7 +122,7 @@ export class Soundtrack {
     when = 0,
   ) {
     const ctx = this.context
-    if (!ctx || this.muted) return
+    if (!ctx || this.muted || !this.playing) return
     const wave = ctx.createOscillator(),
       env = ctx.createGain(),
       at = ctx.currentTime + when
@@ -60,9 +132,28 @@ export class Soundtrack {
     env.gain.setValueAtTime(0, at)
     env.gain.linearRampToValueAtTime(volume, at + 0.009)
     env.gain.exponentialRampToValueAtTime(0.0001, at + duration)
-    wave.connect(env).connect(this.master!)
+    wave.connect(env).connect(this.effects!)
     wave.start(at)
     wave.stop(at + duration + 0.02)
+  }
+  private sweep(start: number, end: number, duration: number, gain: number) {
+    const ctx = this.context
+    if (!ctx || this.muted || !this.playing) return
+    const noise = ctx.createBufferSource()
+    noise.buffer = this.noise!
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'bandpass'
+    filter.Q.value = 1.8
+    const env = ctx.createGain()
+    const at = ctx.currentTime
+    filter.frequency.setValueAtTime(start, at)
+    filter.frequency.exponentialRampToValueAtTime(end, at + duration)
+    env.gain.setValueAtTime(0, at)
+    env.gain.linearRampToValueAtTime(gain, at + 0.035)
+    env.gain.exponentialRampToValueAtTime(0.0001, at + duration)
+    noise.connect(filter).connect(env).connect(this.effects!)
+    noise.start()
+    noise.stop(at + duration)
   }
   private bell(hz: number, gain: number, offset = 0) {
     for (const [h, a, t] of [
@@ -77,20 +168,40 @@ export class Soundtrack {
   mute(muted: boolean) {
     this.muted = muted
     if (this.context) this.master!.gain.setTargetAtTime(muted ? 0 : 0.64, this.context.currentTime, 0.03)
+    if (muted) this.clearVoice()
+    else this.sync()
   }
   launch() {
+    this.playing = true
     this.unlock()
+    this.clearVoice()
+    this.score?.stop()
+    this.score = undefined
+    if (this.context) {
+      // Drop any suspended effects from a flight restarted via the pause menu.
+      this.effects?.disconnect()
+      this.effects = this.context.createGain()
+      this.effects.connect(this.master!)
+    }
+    this.celebrated = false
+    if (!this.muted) this.queue.push('intro')
+    this.sync()
     this.bell(440, 0.16)
     this.bell(660, 0.15, 0.105)
     this.bell(880, 0.13, 0.2)
     this.tone(70, 38, 0.71, 0.34)
     this.next = this.context?.currentTime ?? 0
     this.beat = 0
-    this.playing = true
   }
-  setPlaying(active: boolean) {
-    this.playing = active
-    if (!active) this.ambient(0, 0, false)
+  pause() {
+    this.playing = false
+    this.ambient(0, 0, false)
+    void this.context?.suspend().catch(() => {})
+  }
+  resume() {
+    this.playing = true
+    this.unlock()
+    this.sync()
   }
   hook() {
     this.tone(1570, 189, 0.24, 0.11, 'triangle')
@@ -100,11 +211,30 @@ export class Soundtrack {
   release() {
     this.tone(349, 1420, 0.103, 0.06, 'triangle')
   }
-  hit(combo: number) {
+  ready() {
+    this.tone(660, 990, 0.1, 0.1, 'triangle')
+    this.tone(1320, 1320, 0.13, 0.08, 'sine', 0.07)
+  }
+  pecut() {
+    this.sweep(3600, 130, 0.67, 0.83)
+    this.tone(135, 34, 0.48, 0.34)
+    this.tone(330, 1320, 0.28, 0.11, 'triangle')
+  }
+  hit(combo: number, core: boolean, charged: number) {
+    if (!this.celebrated && this.playing && !this.muted) {
+      this.celebrated = true
+      this.queue.push('payoff')
+      this.sync()
+    }
     const f = 440 * 2 ** ([0, 2, 4, 7, 9, 12][(combo - 1) % 6] / 12)
     this.bell(f, 0.21)
     this.bell(f * 1.5, 0.14, 0.07)
     this.tone(104, 53, 0.45, 0.28)
+    if (core) {
+      this.sweep(8100, 65, 1.18, 0.64)
+      this.tone(72, 28, 1.1, 0.26, 'triangle', 0.09)
+      for (let i = 0; i < charged; i++) this.bell([660, 880, 1320][i], 0.11, 0.12 + i * 0.09)
+    } else if (charged) this.bell(f * 2, 0.085, 0.15)
   }
   cut() {
     this.tone(1222, 53, 0.18, 0.1, 'sawtooth')
@@ -119,7 +249,7 @@ export class Soundtrack {
     this.wind!.gain.setTargetAtTime(0.0029 * speed, at, 0.15)
     this.gas!.gain.setTargetAtTime(power * 0.65, at, 0.07)
     this.reel!.gain.setTargetAtTime(attached ? 0.085 : 0, at, 0.075)
-    if (this.muted || !this.playing) return
+    if (this.muted || !this.playing || this.clips.score !== null) return
     if (this.next < at - 0.1) this.next = at
     // Interlocking metallophone figures over a rising synth bass.
     while (this.next < at + 0.1) {

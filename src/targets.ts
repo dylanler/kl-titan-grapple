@@ -30,6 +30,8 @@ class Sculpture {
 function wauRing() {
   const g = new Sculpture()
   const edge = new T.Color(1.5, 0.39, 0.015)
+  // A dark backing keeps the gold rim distinct against the setting sun.
+  g.add(new T.RingGeometry(14.65, 17.35, 80), [0, 0, -0.23], new T.Color(0.13, 0.035, 0.02))
   for (const [r, w, color] of [
     [16.2, 0.72, edge],
     [16.1, 0.39, amber],
@@ -111,7 +113,19 @@ function stormTitan() {
       [0, 0, 11 + i * 1.61],
       [pink, violet, white][i],
     )
-  return g.mesh()
+  const titan = g.mesh()
+  // Spinning shards frame the strike point, leaving the mask and fists readable.
+  const crown = new Sculpture()
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4
+    const size = i % 2 ? 1.4 : 2.9
+    crown.add(new T.OctahedronGeometry(1).scale(0.91, size, 0.52),
+      [-10 * Math.sin(a), 10 * Math.cos(a), 0], i % 2 ? white : pink, a)
+  }
+  const dial = crown.mesh()
+  dial.position.z = 16
+  titan.add(dial)
+  return titan
 }
 
 export type Target = { mesh: T.Mesh; core: boolean; center: T.Vector3; active: boolean }
