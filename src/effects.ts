@@ -333,8 +333,14 @@ export class Effects {
         this.sparks.emit(this.offset, this.v, color, 0.2 + rand() * 0.27, 0.35 + rand() * 0.55)
       }
     } else {
-      this.sparks.burst(point, 115, 2.1)
-      if (charged) this.sparks.burst(point, 64, 2.5, petir)
+      for (let i = 0; i < 60; i++) {
+        const angle = (i + rand()) * Math.PI / 30
+        this.d.set(Math.cos(angle), Math.sin(angle), 0).applyQuaternion(facing)
+        this.offset.copy(point).addScaledVector(this.d, 10 + rand() * 3)
+        this.v.copy(this.d).multiplyScalar(13 + rand() * 14)
+        this.sparks.emit(this.offset, this.v, charged && i % 3 === 0 ? petir : amber,
+          .18 + rand() * .21, .22 + rand() * .32)
+      }
     }
     if (!core && !charged) return
     this.haloLife = 0.54

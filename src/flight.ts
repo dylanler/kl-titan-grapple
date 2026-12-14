@@ -262,16 +262,17 @@ export class Flight {
     this.slashTime -= dt
     // Buffer new taps only. Releasing a held slash cancels auto-repeat.
     const pressed = input.slash && !this.slashHeld
-    this.slashBuffer = pressed ? 0.14 : Math.max(0, this.slashBuffer - dt)
-    // Time from the player's press, never the auto-repeat. Give the cue
-    // another 40 ms for drag and fixed-step rounding at the edge of reach.
-    this.petirTime = pressed ? strikeLead + 0.04 : Math.max(0, this.petirTime - dt)
+    this.slashBuffer = Math.max(0, this.slashBuffer - dt)
+    if (pressed && this.slashTime <= 0.14 && !this.slashBuffer) this.slashBuffer = 0.14
+    this.petirTime = Math.max(0, this.petirTime - dt)
     this.slashHeld = input.slash
     this.rushTime = Math.max(0, this.rushTime - dt)
     this.streakTime -= dt
     this.invulnerable -= dt
     if (this.streakTime <= 0) this.combo = 0
     if ((input.slash || this.slashBuffer > 0) && this.slashTime <= 0) {
+      // Only the tap that launched this swing can earn the timing bonus.
+      this.petirTime = this.slashBuffer ? strikeLead + 0.04 - (0.14 - this.slashBuffer) : 0
       this.slashBuffer = 0
       this.slashTime = 0.46
       this.emit({ type: 'cut' })

@@ -504,6 +504,7 @@ body[data-mode='menu'] :is(#hud, #break),
   transform-origin: left;
 }
 #cue[data-state='rush'] {
+  top: 14%;
   color: #74ffff;
 }
 #cue[data-state='rush'] i {

@@ -166,6 +166,19 @@ test('impact breaks the lightning bank and a buffered slash fires as cooldown en
   assert.deepEqual(events, ['bump', 'cut', 'hit', 'cut'])
 })
 
+test('a tap during cooldown cannot upgrade a held auto-repeat to timed Petir', () => {
+  const core = { active: false, core: true, center: new Vector3() }
+  const hits = []
+  const f = new Flight([], [core], e => { if (e.type === 'hit') hits.push(e) })
+  run(f, 53, { slash: true })
+  run(f, 1)
+  f.charges = 3
+  core.center.copy(f.position)
+  core.active = true
+  run(f, 1, { slash: true })
+  assert.equal(hits[0].timed, false)
+})
+
 test('clearing inputs on pause discards queued taps and releasing slash stops auto-repeat', () => {
   const events = []
   const f = new Flight([], [], e => events.push(e.type))
