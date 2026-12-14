@@ -86,7 +86,8 @@ function plume() {
       uniform float time,power;
       void main(){
         float d=abs(st.x-.5)*2.;
-        float y=st.y;
+        // MSAA edge samples can extrapolate past the jet tip and poison HDR bloom.
+        float y=clamp(st.y,0.,1.);
         float glow=exp(-d*d*5.)*pow(1.-y,1.3);
         float flame=exp(-d*d*28./(1.04-y))*(1.-y)*(.94+.16*sin(y*46.-time*35.));
         vec3 c=vec3(.012,.34,2.5)*glow+vec3(.24,2.4,5.)*flame;
