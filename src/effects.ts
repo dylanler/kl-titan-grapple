@@ -169,7 +169,9 @@ class Sparks {
       this.scale[i] = this.width[i] * Math.min(1, Math.max(0, this.age[i] * 5))
       for (let j = 0; j < 3; j++) this.pos[i * 3 + j] += this.vel[i * 3 + j] * dt
     }
-    for (const a of Object.values(this.geo.attributes)) a.needsUpdate = true
+    this.geo.attributes.position.needsUpdate = true
+    this.geo.attributes.glow.needsUpdate = true
+    this.geo.attributes.diameter.needsUpdate = true
   }
 }
 

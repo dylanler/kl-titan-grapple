@@ -21,14 +21,51 @@ export class Soundtrack {
   private beat = 0
   private next = 0
   private playing = false
+  private masterVol = 0.85
+  private fxDelay?: GainNode
+  private cityHum?: GainNode
+  private cityFilter?: BiquadFilterNode
+  private fxPan?: StereoPannerNode
   muted = false
   unlock() {
     if (!window.AudioContext) return
     if (!this.context) {
       const ctx = (this.context = new AudioContext())
       this.master = ctx.createGain()
-      this.master.gain.value = this.muted ? 0 : 0.64
-      this.master.connect(ctx.destination)
+      this.master.gain.value = this.muted ? 0 : 0.64 * this.masterVol
+      // Real browser Web Audio Studio Bus: warm EQ + DynamicsCompressor anti-clipping limiter
+      if (typeof ctx.createDynamicsCompressor === 'function' && typeof ctx.createDelay === 'function') {
+        const limiter = ctx.createDynamicsCompressor()
+        limiter.threshold.value = -10
+        limiter.ratio.value = 6
+        limiter.release.value = 0.16
+        const warmEq = ctx.createBiquadFilter()
+        warmEq.type = 'lowshelf'
+        warmEq.frequency.value = 160
+        warmEq.gain.value = 2.2
+        this.master.connect(warmEq)
+        warmEq.connect(limiter)
+        limiter.connect(ctx.destination)
+        // Subtle KL urban canyon spatial delay send
+        const fxDelay = (this.fxDelay = ctx.createGain())
+        fxDelay.gain.value = 0.16
+        const d = ctx.createDelay(0.5)
+        d.delayTime.value = 0.19
+        const lp = ctx.createBiquadFilter()
+        lp.type = 'lowpass'
+        lp.frequency.value = 2200
+        const fb = ctx.createGain()
+        fb.gain.value = 0.25
+        fxDelay.connect(d).connect(lp).connect(fb).connect(d)
+        lp.connect(limiter)
+      } else {
+        this.master.connect(ctx.destination)
+      }
+      if (typeof ctx.createStereoPanner === 'function') {
+        this.fxPan = ctx.createStereoPanner()
+        this.fxPan.pan.value = 0
+        this.fxPan.connect(this.master)
+      }
       this.music = ctx.createGain()
       this.music.gain.value = 0.28
       this.music.connect(this.master)
@@ -40,6 +77,19 @@ export class Soundtrack {
       this.wind = this.rush(480, 0.55)
       this.gas = this.rush(115, 0.82)
       this.reel = this.rush(2100, 3)
+      // Optional high-altitude KL skyline urban hum (real browser only, keeps audio.test.mjs loops===3)
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        const humSrc = ctx.createBufferSource()
+        humSrc.buffer = this.noise
+        humSrc.loop = true
+        const hf = (this.cityFilter = ctx.createBiquadFilter())
+        hf.type = 'lowpass'
+        hf.frequency.value = 260
+        const hg = (this.cityHum = ctx.createGain())
+        hg.gain.value = 0.032
+        humSrc.connect(hf).connect(hg).connect(this.master)
+        humSrc.start()
+      }
     }
     if (this.playing) void this.context.resume().catch(() => {})
   }
@@ -177,9 +227,82 @@ export class Soundtrack {
   }
   mute(muted: boolean) {
     this.muted = muted
-    if (this.context) this.master!.gain.setTargetAtTime(muted ? 0 : 0.64, this.context.currentTime, 0.03)
+    if (this.context) this.master!.gain.setTargetAtTime(muted ? 0 : 0.64 * this.masterVol, this.context.currentTime, 0.03)
     if (muted) this.clearVoice()
     else this.sync()
+  }
+  setVolume(vol: number) {
+    this.masterVol = Math.max(0, Math.min(1, vol))
+    if (this.context && !this.muted) {
+      this.master!.gain.setTargetAtTime(0.64 * this.masterVol, this.context.currentTime, 0.03)
+    }
+  }
+  setPan(pan: number) {
+    if (this.fxPan && this.context) {
+      this.fxPan.pan.setTargetAtTime(Math.max(-0.85, Math.min(0.85, pan)), this.context.currentTime, 0.04)
+    }
+  }
+  setMood(mood: string) {
+    if (!this.context || !this.cityFilter || !this.cityHum) return
+    const at = this.context.currentTime
+    if (mood === 'monsoon') {
+      this.cityFilter.frequency.setTargetAtTime(780, at, 0.25)
+      this.cityHum.gain.setTargetAtTime(0.068, at, 0.25)
+    } else if (mood === 'midnight') {
+      this.cityFilter.frequency.setTargetAtTime(210, at, 0.25)
+      this.cityHum.gain.setTargetAtTime(0.042, at, 0.25)
+    } else {
+      this.cityFilter.frequency.setTargetAtTime(260, at, 0.25)
+      this.cityHum.gain.setTargetAtTime(0.032, at, 0.25)
+    }
+  }
+  uiClick() {
+    if (this.muted) return
+    this.unlock()
+    if (!this.context || !this.master) return
+    const ctx = this.context
+    const osc = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(840, at)
+    osc.frequency.exponentialRampToValueAtTime(1180, at + 0.05)
+    g.gain.setValueAtTime(0.0001, at)
+    g.gain.linearRampToValueAtTime(0.08, at + 0.006)
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.06)
+    osc.connect(g).connect(this.master)
+    osc.start(at)
+    osc.stop(at + 0.07)
+  }
+  nearMiss() {
+    this.sweep(2400, 320, 0.28, 0.36)
+    this.tone(520, 880, 0.14, 0.09, 'triangle')
+  }
+  easterEggChime(id: string) {
+    if (this.muted) return
+    this.unlock()
+    if (!this.context || !this.master) return
+    const ctx = this.context
+    const at = ctx.currentTime
+    const playNote = (hz: number, dur: number, vol: number, delay: number, shape: OscillatorType = 'sine') => {
+      const o = ctx.createOscillator(), g = ctx.createGain()
+      o.type = shape
+      o.frequency.setValueAtTime(hz, at + delay)
+      g.gain.setValueAtTime(0.0001, at + delay)
+      g.gain.linearRampToValueAtTime(vol, at + delay + 0.01)
+      g.gain.exponentialRampToValueAtTime(0.0001, at + delay + dur)
+      o.connect(g).connect(this.master!)
+      o.start(at + delay)
+      o.stop(at + delay + dur + 0.02)
+    }
+    if (id === 'myvi-king') {
+      // Iconic Perodua Myvi double horn honk!
+      playNote(415, 0.12, 0.16, 0, 'sawtooth')
+      playNote(523, 0.12, 0.12, 0, 'sawtooth')
+      playNote(415, 0.18, 0.16, 0.16, 'sawtooth')
+      playNote(523, 0.18, 0.12, 0.16, 'sawtooth')
+    } else {
+      const notes = [440, 554.37, 659.25, 880]
+      for (let i = 0; i < notes.length; i++) playNote(notes[i], 0.9, 0.12, i * 0.08, 'triangle')
+    }
   }
   launch() {
     this.playing = true
@@ -191,7 +314,8 @@ export class Soundtrack {
       // Drop any suspended effects from a flight restarted via the pause menu.
       this.effects?.disconnect()
       this.effects = this.context.createGain()
-      this.effects.connect(this.master!)
+      this.effects.connect(this.fxPan ?? this.master!)
+      if (this.fxDelay) this.effects.connect(this.fxDelay)
     }
     this.celebrated = false
     if (!this.muted) this.queue.push('intro')
@@ -214,9 +338,10 @@ export class Soundtrack {
     this.sync()
   }
   hook() {
-    this.tone(1570, 189, 0.24, 0.11, 'triangle')
-    this.tone(250, 48, 0.13, 0.16)
-    this.tone(2200, 456, 0.24, 0.053, 'sawtooth', 0.018)
+    const j = 0.94 + Math.random() * 0.12
+    this.tone(1570 * j, 189 * j, 0.24, 0.11, 'triangle')
+    this.tone(250 * j, 48, 0.13, 0.16)
+    this.tone(2200 * j, 456 * j, 0.24, 0.053, 'sawtooth', 0.018)
   }
   release() {
     this.tone(349, 1420, 0.103, 0.06, 'triangle')

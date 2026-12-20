@@ -1,12 +1,13 @@
 import './style.css'
 import * as T from 'three'
 import { View, panorama } from './renderer'
-import { buildCity } from './city'
+import { buildCity, skyRelics, updateSkyRelics } from './city'
 import { Runner } from './runner'
 import { Effects } from './effects'
 import { createTargets } from './targets'
 import { Flight, type Input } from './flight'
 import { Soundtrack } from './audio'
+import { StudioController, type EggId } from './studio'
 
 const view = new View()
 const { camera, scene } = view
@@ -41,7 +42,41 @@ let demo = 1,
   kick = 0,
   noticeTime = 0,
   accumulator = 0,
-  animating = true
+  animating = true,
+  nearMissCd = 0,
+  perfAccum = 0,
+  chantBuffer = '',
+  lightningFlash = 0
+const _klccPos = new T.Vector3(278, 174, -696)
+const _menaraPos = new T.Vector3(-72, 295, -879)
+const _merdekaPos = new T.Vector3(820, 420, -1210)
+const _raycaster = new T.Raycaster()
+const _ndc = new T.Vector2()
+
+const studio = new StudioController({
+  onMood(mood) {
+    sound.setMood(mood)
+    view.applyTuning(studio.tuning)
+  },
+  onTuning(tuning) {
+    sound.setVolume(tuning.volume)
+    view.applyTuning(tuning)
+  },
+  onPhotoMode() {
+    // Handled cleanly via body.photo-mode CSS class
+  },
+  onEggDiscovered(id: EggId) {
+    sound.easterEggChime(id)
+    flash = Math.max(flash, 0.24)
+    kick = Math.max(kick, 0.55)
+    if (id === 'myvi-king') fx.hook(skyRelics.myvi.position)
+    else if (id === 'wau-senja') fx.hook(skyRelics.kites[0]?.position ?? game.position)
+  },
+  onUiClick() {
+    sound.uiClick()
+  },
+})
+view.applyTuning(studio.tuning)
 let best = 0
 try {
   best = Number(localStorage.getItem('angin-best')) || 0
@@ -57,8 +92,9 @@ function notify(s: string) {
 }
 const game = new Flight(blocks, targets, (event) => {
   switch (event.type) {
-    case 'hook':
+      case 'hook':
       fx.hook(event.point)
+      sound.setPan(Math.max(-0.75, Math.min(0.75, (event.point.x - game.position.x) * 0.008)))
       sound.hook()
       break
     case 'release':
@@ -72,6 +108,7 @@ const game = new Flight(blocks, targets, (event) => {
       rollSide = game.bank < 0 ? 1 : -1
       kick = 1
       sound.pecut()
+      if (game.launches >= 2 && !studio.found.has('wau-senja')) studio.discoverEgg('wau-senja')
       break
     case 'cut':
       fx.cut()
@@ -96,6 +133,7 @@ const game = new Flight(blocks, targets, (event) => {
       if (event.core && event.charged) label = event.timed ? 'Petir ×' + event.charged : 'Assist'
       else if (event.charged) label = 'Petir ' + game.charges + '/3'
       notify(`${label}   +${event.points}`)
+      if (game.combo >= 3 && !studio.found.has('wau-senja')) studio.discoverEgg('wau-senja')
       if (game.score > best) {
         best = game.score
         $('best').textContent = pad(best)
@@ -202,9 +240,12 @@ function clear() {
   stick.set(0, 0)
   document.querySelectorAll('.pressed').forEach((e) => e.classList.remove('pressed'))
 }
+function isHeld(k: string) {
+  for (const v of held.values()) if (v === k) return true
+  return false
+}
 function readInput() {
-  const heldKeys = Array.from(held.values())
-  const down = (k: string) => keys.has(k) || pending.has(k) || heldKeys.includes(k)
+  const down = (k: string) => keys.has(k) || pending.has(k) || isHeld(k)
   input.cables[0] = down('KeyQ') || !!(mouse & 1)
   input.cables[1] = down('KeyE') || !!(mouse & 2)
   input.steer =
@@ -317,7 +358,60 @@ document.addEventListener('fullscreenchange', () => {
 })
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.code === 'F2' && !e.repeat) {
+    e.preventDefault()
+    studio.toggle()
+    return
+  }
+  const inInput =
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLTextAreaElement ||
+    e.target instanceof HTMLSelectElement
+  if (inInput) {
+    if (e.code === 'Escape' && !e.repeat) {
+      studio.setOpen(false)
+      ;(e.target as HTMLElement).blur()
+    }
+    return
+  }
+  if (e.code === 'KeyP' && !e.repeat && !panel.open) {
+    e.preventDefault()
+    studio.setPhotoMode(!studio.tuning.photoMode)
+    return
+  }
+  if (e.code === 'Escape' && !e.repeat) {
+    if (studio.tuning.photoMode) {
+      studio.setPhotoMode(false)
+      e.preventDefault()
+      return
+    }
+    if (studio.open) {
+      studio.setOpen(false)
+      e.preventDefault()
+      return
+    }
+  }
   if (e.code === 'KeyM' && !e.repeat) toggleAudio()
+  // Secret KL landmark chants (KLCC, MENARA, MERDEKA, MYVI, WAU)
+  if (!e.repeat && e.key.length === 1 && /[a-z]/i.test(e.key)) {
+    chantBuffer = (chantBuffer + e.key.toUpperCase()).slice(-8)
+    if (chantBuffer.endsWith('KLCC')) {
+      studio.discoverEgg('klcc-skybridge')
+      chantBuffer = ''
+    } else if (chantBuffer.endsWith('MENARA')) {
+      studio.discoverEgg('menara-kl')
+      chantBuffer = ''
+    } else if (chantBuffer.endsWith('MERDEKA')) {
+      studio.discoverEgg('merdeka-118')
+      chantBuffer = ''
+    } else if (chantBuffer.endsWith('MYVI')) {
+      studio.discoverEgg('myvi-king')
+      chantBuffer = ''
+    } else if (chantBuffer.endsWith('WAU')) {
+      studio.discoverEgg('wau-senja')
+      chantBuffer = ''
+    }
+  }
   if (panel.open) {
     if (e.code === 'KeyP' && !e.repeat && mode === 'paused' && $('guide').hidden) resume()
     return
@@ -332,7 +426,7 @@ window.addEventListener('keydown', (e) => {
     return
   }
   if (mode !== 'flying') return
-  if (e.code === 'Escape' || e.code === 'KeyP') {
+  if (e.code === 'Escape') {
     if (!e.repeat) pause()
     e.preventDefault()
     return
@@ -352,7 +446,22 @@ document.addEventListener('visibilitychange', () => {
 })
 window.addEventListener('contextmenu', (e) => e.preventDefault())
 view.renderer.domElement.addEventListener('mousedown', (e) => {
-  if (mode === 'flying' && (e.button === 0 || e.button === 2)) {
+  if (e.button === 0 && (mode === 'menu' || studio.tuning.photoMode)) {
+    const rect = view.renderer.domElement.getBoundingClientRect()
+    _ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1)
+    _raycaster.setFromCamera(_ndc, camera)
+    if (_raycaster.intersectObject(skyRelics.myvi, true).length > 0) {
+      studio.discoverEgg('myvi-king')
+      return
+    }
+    for (const k of skyRelics.kites) {
+      if (_raycaster.intersectObject(k, true).length > 0) {
+        studio.discoverEgg('wau-senja')
+        return
+      }
+    }
+  }
+  if (mode === 'flying' && !studio.tuning.photoMode && (e.button === 0 || e.button === 2)) {
     mouse = e.buttons
     pending.add(e.button === 0 ? 'KeyQ' : 'KeyE')
   }
@@ -423,8 +532,8 @@ function pose(dt: number) {
   const heroX = portrait ? -0.38 : -Math.max(0.99, 0.78 * aspect)
   const introFov = portrait ? 69 : 58
   const introPitch = portrait ? 0.022 : -0.095
-  const pulse = reducedMotion.matches ? 0 : kick
-  const fov = lerp(65, 79, Math.min(1, speed / 108)) + boost * 11 + pulse * 9
+  const pulse = reducedMotion.matches ? 0 : kick * studio.tuning.punch
+  const fov = lerp(65, 79, Math.min(1, speed / 108)) + boost * 11 * studio.tuning.punch + pulse * 9
   camera.fov = lerp(fov, introFov, d)
   camera.updateProjectionMatrix()
   camLocal
@@ -470,13 +579,66 @@ function pose(dt: number) {
     } else object.rotation.z = Math.sin(time * 1.6) * 0.15
   }
   const power = Math.max(boost, game.rush)
+  view.stepMood(dt)
+  updateSkyRelics(time)
+  // Subtle Monsoon Ribut lightning glint
+  if (studio.tuning.mood === 'monsoon') {
+    lightningFlash = Math.max(0, lightningFlash - dt * 2.8)
+    if (Math.sin(time * 0.71) * Math.sin(time * 2.93) > 0.96 && lightningFlash <= 0.01) {
+      lightningFlash = 0.28
+    }
+  } else {
+    lightningFlash = 0
+  }
+  // KL landmark proximity Easter eggs & high-speed tower near-miss rush
+  if (!menu) {
+    nearMissCd = Math.max(0, nearMissCd - dt)
+    if (!studio.found.has('klcc-skybridge') && position.distanceToSquared(_klccPos) < 110 * 110) {
+      studio.discoverEgg('klcc-skybridge')
+    }
+    if (!studio.found.has('menara-kl') && position.distanceToSquared(_menaraPos) < 130 * 130) {
+      studio.discoverEgg('menara-kl')
+    }
+    if (!studio.found.has('merdeka-118') && (position.y >= 330 || position.distanceToSquared(_merdekaPos) < 220 * 220)) {
+      studio.discoverEgg('merdeka-118')
+    }
+    if (!studio.found.has('myvi-king') && position.distanceToSquared(skyRelics.myvi.position) < 145 * 145) {
+      studio.discoverEgg('myvi-king')
+    }
+    if (nearMissCd <= 0 && speed > 52) {
+      for (let i = 0; i < blocks.length; i++) {
+        const b = blocks[i]
+        if (position.y > b.h + 12 || position.y < b.base) continue
+        const dx = Math.abs(position.x - b.x) - b.w * 0.5
+        const dz = Math.abs(position.z - b.z) - b.d * 0.5
+        if (dx > 1.8 && dx < 11 && dz < 8 || dz > 1.8 && dz < 11 && dx < 8) {
+          nearMissCd = 2.4
+          kick = Math.max(kick, 0.35)
+          sound.nearMiss()
+          notify('Angin Tipis · Near Miss!')
+          break
+        }
+      }
+    }
+  }
   fx.update(time, dt, runner, camera, anchors, power, d, velocity, game.ready, game.rush)
-  view.draw(time, Math.min(1, power + 0.24 * d + Math.max(0, speed - 59) * 0.014), flash)
+  view.draw(time, Math.min(1, power + 0.24 * d + Math.max(0, speed - 59) * 0.014), Math.max(flash, lightningFlash))
   if (!menu) {
     renderHud()
+    sound.setPan(game.bank * 0.55)
     sound.ambient(speed, boost, game.anchors.some(Boolean))
   }
 }
+
+view.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault()
+  animating = false
+})
+view.renderer.domElement.addEventListener('webglcontextrestored', () => {
+  view.resize(scale)
+  animating = mode !== 'paused'
+  dirty = true
+})
 
 let previous = performance.now(),
   scale = 1,
@@ -487,13 +649,14 @@ window.addEventListener('resize', () => {
   view.resize(scale)
   dirty = true
 })
+let perfBooted = false
 const tick = (now: number) => {
   requestAnimationFrame(tick)
   const delta = (now - previous) / 1000
   previous = now
   if (!panorama.image || (!animating && !dirty)) return
   dirty = false
-  const dt = animating ? Math.max(0, Math.min(0.14, delta)) : 0
+  const dt = animating ? Math.max(0, Math.min(0.05, delta)) : 0
   if (animating) {
     time += dt
     if (mode === 'flying') {
@@ -510,10 +673,10 @@ const tick = (now: number) => {
         pending.clear()
         accumulator -= 0.01
       }
-      slow = delta > 0.037 ? slow + (delta > 0.16 ? 5 : 1) : Math.max(0, slow - 1)
-      fast = delta < 0.019 ? fast + 1 : 0
-      if ((slow >= 10 && scale > 0.49) || (fast > 240 && scale < 0.99)) {
-        scale = T.MathUtils.clamp(scale + (slow >= 10 ? -0.26 : 0.13), 0.48, 1)
+      slow = delta > 0.022 ? slow + (delta > 0.08 ? 4 : 1) : Math.max(0, slow - 1)
+      fast = delta < 0.015 ? fast + 1 : 0
+      if ((slow >= 12 && scale > 0.62) || (fast > 180 && scale < 0.99)) {
+        scale = T.MathUtils.clamp(scale + (slow >= 12 ? -0.14 : 0.1), 0.62, 1)
         view.resize(scale)
         slow = fast = 0
       }
@@ -523,5 +686,12 @@ const tick = (now: number) => {
     }
   }
   pose(dt)
+  perfAccum += dt
+  if (!perfBooted || perfAccum >= 0.25) {
+    perfBooted = true
+    perfAccum = 0
+    const perf = view.updatePerf(delta > 0 ? delta : 1 / 60, scale, studio.found.size)
+    studio.updatePerfDisplay(perf)
+  }
 }
 requestAnimationFrame(tick)

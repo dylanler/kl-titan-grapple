@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { panorama, skyGLSL, sun } from './renderer'
+import { moodUniforms, panorama, skyGLSL, sun } from './renderer'
 import { rng, path } from './route'
 
 export interface Block {
@@ -86,7 +86,21 @@ function architecture() {
   const shadow = { value: null as T.DataTexture | null }
   return new T.ShaderMaterial({
     side: T.DoubleSide,
-    uniforms: { shadow, windows: { value: glassMap() }, panorama: { value: panorama }, sun: { value: sun } },
+    uniforms: {
+      shadow,
+      windows: { value: glassMap() },
+      panorama: { value: panorama },
+      sun: { value: sun },
+      skyTint: moodUniforms.skyTint,
+      fogBase: moodUniforms.fogBase,
+      fogSun: moodUniforms.fogSun,
+      sunLight: moodUniforms.sunLight,
+      ambientLight: moodUniforms.ambientLight,
+      hazeScale: moodUniforms.hazeScale,
+      windowBoost: moodUniforms.windowBoost,
+      wetness: moodUniforms.wetness,
+      uTime: moodUniforms.uTime,
+    },
     vertexShader: `
       attribute vec4 surface;
       varying vec3 P,N;
@@ -102,6 +116,8 @@ function architecture() {
       varying vec2 vUv;
       ${skyGLSL}
       uniform sampler2D windows,shadow;
+      uniform vec3 fogBase, fogSun, sunLight, ambientLight;
+      uniform float hazeScale, windowBoost, wetness, uTime;
       float scatter(vec3 segment){
         float light=0.;
         float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
@@ -122,49 +138,55 @@ function architecture() {
         vec3 refl=reflect(ray,n);
         float sunlight=max(0.,dot(n,sun));
         float height=smoothstep(-65.,280.,P.y);
-        float glint=pow(max(0.,dot(normalize(refl.xz),normalize(sun.xz))),14.);
+        float glint=pow(max(0.,dot(refl.xz/max(length(refl.xz),0.0001),normalize(sun.xz))),14.);
         vec3 body=tint.rgb;
-        vec3 base=vec3(.20,.245,.40)*(.4+height*.6)*(.75+n.y*.5-n.x*.2);
-        vec3 light=vec3(1.,.46,.19)*(.34+height*1.32);
+        vec3 base=ambientLight*(.4+height*.6)*(.75+n.y*.5-n.x*.2);
+        vec3 light=sunLight*(.34+height*1.32);
         vec3 c=body*(base+light*sunlight);
         if(tint.w>0.){
           vec3 room=texture2D(windows,vUv/64.).rgb;
           float facing=1.-abs(dot(n,ray));
           refl.y=abs(refl.y)*.7+.054;
           vec3 env=skySample(normalize(refl));
-          vec3 glass=body*(.19+.15*n.x)+env*body*(.26+facing)*1.41;
-          glass+=vec3(1.,.37,.09)*glint*(.2+height*2.3)*(sunlight+.07);
-          glass+=vec3(.7,.24,.06)*pow(facing,6.);
+          vec3 glass=body*(.19+.15*n.x)+env*body*(.26+facing)*(1.41+wetness*.32);
+          glass+=sunLight*glint*(.2+height*2.3)*(sunlight+.07);
+          glass+=sunLight*0.65*pow(facing,6.);
           c=mix(c*.72,glass,room.r*min(1.,tint.w));
-          c+=room.g*room.g*mix(vec3(2.15,.72,.18),vec3(.41,.74,1.),step(.63,room.b));
+          c+=room.g*room.g*windowBoost*mix(vec3(2.15,.72,.18),vec3(.41,.74,1.),step(.63,room.b));
           if(tint.w>1.5){
             float band=fract(vUv.y);
             float aa=min(.23,fwidth(vUv.y)*.44);
             float bevel=1.-smoothstep(.08-aa,.08+aa,abs(band-.87));
-            vec3 steel=vec3(.58,.61,.68)*(base*1.9+light*(.07+sunlight*.82)+glint*.4);
+            float aniso=pow(max(0.,1.-abs(dot(normalize(n+vec3(0.,0.35,0.)),ray))),4.)*(0.35+0.65*sunlight);
+            vec3 steel=vec3(.62,.66,.74)*(base*1.95+light*(.1+sunlight*.86)+glint*.55+aniso*.42);
             c=mix(c,steel,bevel);
           }
         }
-        if(tint.w<-.1)c=body*(-tint.w);
+        if(tint.w<-.1){
+          float pulse = tint.w < -3.5 ? (.72 + .28 * sin(uTime * 3.8 + P.x * .02)) : 1.0;
+          c=body*(-tint.w)*pulse;
+        }
         if(P.y<.1){
           vec2 grid=abs(fract(P.xz/82.+.5)-.5)*82.;
           float street=min(grid.x,grid.y);
           c=street<5.?vec3(.041,.047,.075):vec3(.014,.029,.035);
-          c+=vec3(.78,.24,.04)*(1.-smoothstep(.15,.68,abs(street-4.1)));
+          float puddle=wetness*smoothstep(5.,0.,street)*(.35+.65*pow(1.-abs(ray.y),3.));
+          c+=skySample(normalize(vec3(ray.x,abs(ray.y)+.12,ray.z)))*puddle*.38;
+          c+=vec3(.78,.24,.04)*(1.-smoothstep(.15,.68,abs(street-4.1)))*(1.+wetness*.45);
           c+=vec3(.34,.19,.054)*step(.88,fract((P.x+P.z)/8.))*(1.-smoothstep(.1,.6,street));
         }
         float toward=pow(max(0.,dot(ray,sun)),5.);
-        float haze=1.-exp(-dist*(.00038+.00082*(1.-height)));
-        vec3 fog=mix(vec3(.195,.146,.263),vec3(1.72,.56,.113),toward);
+        float haze=1.-exp(-dist*(.00038+.00082*(1.-height))*hazeScale);
+        vec3 fog=mix(fogBase,fogSun,toward);
         float low=1.-smoothstep(-4.,174.,P.y);
         fog*=.57+height*.49;
-        c=mix(c,fog,haze*haze*1.08);
-        c+=vec3(.47,.113,.016)*toward*(.08+haze)*(.07+low*.78);
-        c+=vec3(.024,.032,.068)*haze;
+        c=mix(c,fog,min(1.,haze*haze*1.08));
+        c+=fogSun*0.27*toward*(.08+haze)*(.07+low*.78);
+        c+=fogBase*0.18*haze;
         if(toward>.04){
           float volume=scatter(look);
           c*=1.-.18*toward*(1.-volume);
-          c+=vec3(.56,.17,.021)*volume*volume*toward*haze;
+          c+=fogSun*0.32*volume*volume*toward*haze;
         }
         gl_FragColor=vec4(c,1.);
       }`,
@@ -267,7 +289,10 @@ class Batch {
     g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2))
     g.setAttribute('surface', new T.Float32BufferAttribute(this.st, 4))
     g.setIndex(this.idx)
-    scene.add(new T.Mesh(g, mat))
+    const mesh = new T.Mesh(g, mat)
+    mesh.updateMatrix()
+    mesh.matrixAutoUpdate = false
+    scene.add(mesh)
   }
 }
 
@@ -581,5 +606,82 @@ export function buildCity(scene: T.Scene) {
       g.flush(scene, mat)
     }
   mat.uniforms.shadow.value = sunsetShadows()
+  buildSkyRelics(scene)
   return blocks
+}
+
+export const skyRelics = {
+  myvi: new T.Group(),
+  myviBeams: [] as T.Mesh[],
+  kites: [] as T.Group[],
+}
+
+function buildSkyRelics(scene: T.Scene) {
+  // Flying Perodua Myvi ("King of the Road") cruising above KLCC expressway
+  const myvi = skyRelics.myvi
+  const bodyMat = new T.MeshBasicMaterial({ color: new T.Color(1.45, 1.48, 1.62) })
+  const glassMat = new T.MeshBasicMaterial({ color: new T.Color(0.15, 0.3, 0.55) })
+  const beamMat = new T.MeshBasicMaterial({ color: new T.Color(3.6, 4.4, 5.2), transparent: true, opacity: 0.9 })
+  const tailMat = new T.MeshBasicMaterial({ color: new T.Color(4.5, 0.25, 0.15) })
+  const chassis = new T.Mesh(new T.BoxGeometry(5.2, 2.2, 10.6), bodyMat)
+  myvi.add(chassis)
+  const cabin = new T.Mesh(new T.BoxGeometry(4.4, 1.9, 5.6), glassMat)
+  cabin.position.set(0, 1.85, 0.4)
+  myvi.add(cabin)
+  const roof = new T.Mesh(new T.BoxGeometry(4.3, 0.3, 5.2), bodyMat)
+  roof.position.set(0, 2.85, 0.4)
+  myvi.add(roof)
+  for (const s of [-1, 1]) {
+    const hl = new T.Mesh(new T.BoxGeometry(1.1, 0.55, 0.4), beamMat)
+    hl.position.set(s * 1.75, 0.15, -5.35)
+    myvi.add(hl)
+    const cone = new T.Mesh(new T.ConeGeometry(2.8, 22, 8, 1, true), new T.MeshBasicMaterial({ color: new T.Color(1.6, 2.4, 3.2), transparent: true, opacity: 0.22, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide }))
+    cone.rotation.x = Math.PI / 2
+    cone.position.set(s * 1.75, 0.15, -16.4)
+    myvi.add(cone)
+    skyRelics.myviBeams.push(cone)
+    const tl = new T.Mesh(new T.BoxGeometry(1.1, 0.55, 0.4), tailMat)
+    tl.position.set(s * 1.75, 0.15, 5.35)
+    myvi.add(tl)
+  }
+  myvi.position.set(45, 165, -240)
+  scene.add(myvi)
+
+  // Ceremonial Golden Wau Bulan Kites gliding above Petronas KLCC
+  const wauGold = new T.MeshBasicMaterial({ color: new T.Color(3.6, 2.1, 0.28), side: T.DoubleSide })
+  const wauCrimson = new T.MeshBasicMaterial({ color: new T.Color(2.9, 0.22, 0.28), side: T.DoubleSide })
+  for (let i = 0; i < 2; i++) {
+    const k = new T.Group()
+    const wing = new T.Mesh(new T.BoxGeometry(16, 0.35, 5.2), wauCrimson)
+    wing.position.set(0, 0, -2)
+    k.add(wing)
+    const moon = new T.Mesh(new T.TorusGeometry(5.6, 0.95, 6, 18, Math.PI * 1.15), wauGold)
+    moon.rotation.x = Math.PI / 2
+    moon.position.set(0, 0, 4.5)
+    k.add(moon)
+    k.position.set(278, 330 + i * 38, -696)
+    scene.add(k)
+    skyRelics.kites.push(k)
+  }
+}
+
+export function updateSkyRelics(t: number) {
+  // Myvi cruises along a scenic loop over the Golden Triangle expressway
+  const ma = t * 0.16
+  const mx = 55 + Math.sin(ma) * 195
+  const mz = -340 - Math.cos(ma) * 260
+  const my = 165 + Math.sin(t * 0.9) * 12
+  skyRelics.myvi.position.set(mx, my, mz)
+  skyRelics.myvi.rotation.set(0, -ma - Math.PI / 2, Math.cos(ma) * 0.14)
+  // High-beam flash!
+  const flash = Math.sin(t * 11) > 0.72 ? 0.42 : 0.16
+  for (let i = 0; i < skyRelics.myviBeams.length; i++) {
+    ;(skyRelics.myviBeams[i].material as T.MeshBasicMaterial).opacity = flash
+  }
+  for (let i = 0; i < skyRelics.kites.length; i++) {
+    const ka = t * (0.24 + i * 0.06) + i * Math.PI
+    const r = 135 + i * 48
+    skyRelics.kites[i].position.set(278 + Math.sin(ka) * r, 335 + i * 42 + Math.sin(t * 1.1 + i) * 14, -696 + Math.cos(ka) * r)
+    skyRelics.kites[i].rotation.set(0.22, ka + Math.PI / 2, Math.sin(t * 1.4 + i) * 0.25)
+  }
 }

@@ -241,7 +241,7 @@ export class Flight {
     else this.rings++
     this.combo = Math.min(12, this.combo + 1)
     this.streakTime = 8
-    const style = this.anchors.filter(Boolean).length * 100
+    const style = (Number(!!this.anchors[0]) + Number(!!this.anchors[1])) * 100
     const charged = t.core ? this.charges : Number(this.rushTime > 0)
     const timed = t.core && charged > 0 && this.petirTime > 0
     let bonus = charged * 250
